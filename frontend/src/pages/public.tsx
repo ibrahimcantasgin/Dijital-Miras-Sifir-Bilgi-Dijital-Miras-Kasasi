@@ -1,5 +1,5 @@
 /** Sahip girişi, hesap oluşturma (UC-01), e-posta doğrulama ve aydınlatma metni. */
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CONSENT_VERSION, PASSWORD_MIN_LENGTH, Role, normalizeEmail, type ConsentResponse, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
@@ -159,8 +159,12 @@ export function VerifyEmailPage() {
   const [params] = useSearchParams();
   const [state, setState] = useState<'bekliyor' | 'tamam' | 'hata'>('bekliyor');
   const [msg, setMsg] = useState('');
+  const sentToken = useRef<string | null>(null);
   useEffect(() => {
     const token = params.get('token') ?? '';
+    // Belirteç tek kullanımlıktır: aynı belirteç için isteği yalnız bir kez gönder (StrictMode efekti iki kez çalıştırır)
+    if (sentToken.current === token) return;
+    sentToken.current = token;
     post('/auth/verify-email', { token })
       .then(() => setState('tamam'))
       .catch((e) => {

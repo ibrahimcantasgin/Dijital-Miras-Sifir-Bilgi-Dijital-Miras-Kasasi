@@ -23,7 +23,7 @@ Dijital Miras, bireylerin finansal hesaplar, kripto cüzdanlar, sosyal medya ve 
 | `arka_plan_servisleri/` | `@dm/background` | node-cron zamanlayıcısı, e-posta kuyruğu ve işçisi (Nodemailer), Türkçe şablonlar |
 | `backend/` | `@dm/api` | Express 4.19 REST API, oturum, durum makinesi, denetim günlüğü |
 | `frontend/` | `@dm/web` | React 18.2 + Vite 5.4 arayüzü |
-| `docs/kullanici/` | — | Kullanıcı belgeleri KB-1…KB-5 |
+| `docs/kullanici/` | — | Kullanıcı belgeleri KB-1…KB-5 ve görsel kullanım kılavuzu (PDF) |
 
 ## Gereksinimler
 Node.js 20 LTS (≥ 20.11.0). Docker isteğe bağlıdır: geliştirme veritabanı Docker olmadan `embedded-postgres` ile çalışır.

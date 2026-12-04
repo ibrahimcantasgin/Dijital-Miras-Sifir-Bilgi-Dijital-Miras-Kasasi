@@ -2,6 +2,8 @@
 
 > Dijital Miras bir vasiyetname yerine geçmez, resmi ölüm tespiti yapmaz ve mirasçılık belgesi düzenlemez.
 
+Görsel anlatımlı kılavuz (ekran görüntüleri ve diyagramlar): [Dijital_Miras_Kullanim_Kilavuzu.pdf](Dijital_Miras_Kullanim_Kilavuzu.pdf)
+
 KB-6 Aydınlatma Metni uygulamada `/aydinlatma` adresindedir (kaynak: `backend/src/consent.ts`).
 
 ## KB-1 Kasa Kurulum Yardımı
