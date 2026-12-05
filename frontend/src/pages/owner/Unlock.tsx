@@ -1,0 +1,83 @@
+/**
+ * Sayfa yenilenince KEK bellekten silinir; sunucu oturumu sürse de kasaları açmak için ana parola yeniden istenir.
+ * Ayrıca aydınlatma metni sürümü değiştiyse yeniden onay alınır (Dİ-6.1.6).
+ */
+import { useEffect, useState, type FormEvent } from 'react';
+import { CONSENT_VERSION, type ConsentResponse, type MeResponse } from '@dm/shared';
+import { deriveForAccount } from '@dm/crypto';
+import { get, post, errorText } from '../../api';
+import { useSession } from '../../session';
+import { Field, Notice, Progress, useTask } from '../../ui';
+
+export function UnlockPage() {
+  const { me, setKek } = useSession();
+  const [password, setPassword] = useState('');
+  const { busy, error, run } = useTask();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async (step) => {
+      step('Ana paroladan anahtar türetiliyor…', 40);
+      const { authVerifier, kek } = await deriveForAccount(me!.email, password);
+      step('Doğrulanıyor…', 80);
+      await post('/auth/reauth', { authVerifier });
+      setPassword('');
+      setKek(kek);
+    });
+  };
+  return (
+    <div className="card" style={{ maxWidth: 480, margin: '0 auto' }}>
+      <h1>Kasaların kilidini açın</h1>
+      <p>Güvenliğiniz için şifreleme anahtarları yalnız bu sekmenin belleğinde tutulur. Devam etmek için ana parolanızı girin.</p>
+      <Notice kind="error">{error}</Notice>
+      <form onSubmit={submit}>
+        <Field label="Ana parola" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        {busy && <Progress text={busy.text} value={busy.value} />}
+        <div className="actions">
+          <button type="submit" disabled={!!busy}>
+            Kilidi aç
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function ConsentRenew() {
+  const { setSession } = useSession();
+  const [c, setC] = useState<ConsentResponse | null>(null);
+  const [ok, setOk] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    get<ConsentResponse>('/consent').then(setC, (e) => setErr(errorText(e)));
+  }, []);
+  return (
+    <div className="card">
+      <h1>Aydınlatma metni güncellendi</h1>
+      <p>Devam etmeden önce güncel aydınlatma metnini okuyup onaylayın.</p>
+      <Notice kind="error">{err}</Notice>
+      {c && <div className="consent-text">{c.text}</div>}
+      <div className="check" style={{ marginTop: '1rem' }}>
+        <input id="c2" type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+        <label htmlFor="c2">
+          Okudum ve onaylıyorum. <span className="req">(zorunlu)</span>
+        </label>
+      </div>
+      <div className="actions">
+        <button
+          type="button"
+          disabled={!ok}
+          onClick={async () => {
+            try {
+              await post('/account/consent', { version: c?.version ?? CONSENT_VERSION });
+              setSession(await get<MeResponse>('/auth/me'));
+            } catch (e) {
+              setErr(errorText(e));
+            }
+          }}
+        >
+          Onayla ve devam et
+        </button>
+      </div>
+    </div>
+  );
+}

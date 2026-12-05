@@ -1,0 +1,60 @@
+/** Ortam değişkenlerinden yapılandırma. Gizli değerler koda yazılmaz; .env.example'a bakın. */
+export interface Argon2ServerParams {
+  iterations: number;
+  memorySize: number;
+  parallelism: number;
+}
+
+export interface Config {
+  port: number;
+  databaseUrl: string;
+  /** FR-4.5.11: zamanlayıcı ayrı (dm_scheduler) kullanıcıyla bağlanabilir; boşsa databaseUrl kullanılır */
+  schedulerDatabaseUrl: string;
+  jwtSecret: string;
+  /** OTP kodlarının HMAC özeti için sunucu sırrı */
+  otpSecret: string;
+  cookieSecure: boolean;
+  forceHttps: boolean;
+  appUrl: string;
+  mailFrom: string;
+  /** Yalnız geliştirme/pilot gösterimi: saati ileri sarma ve işleri elle çalıştırma uçları */
+  devTools: boolean;
+  scanCron: string;
+  outboxCron: string;
+  startJobs: boolean;
+  /** Sunucuda giriş doğrulayıcısının Argon2id özeti için parametreler (NFR-5.2.1) */
+  argon2: Argon2ServerParams;
+  /** Derlenmiş web arayüzü klasörü; varsa API aynı süreçte sunar */
+  webDist: string | null;
+}
+
+function required(env: NodeJS.ProcessEnv, key: string, devDefault: string): string {
+  const v = env[key];
+  if (v) return v;
+  if (env.NODE_ENV === 'production') throw new Error(`${key} ortam değişkeni zorunludur`);
+  return devDefault;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const databaseUrl = required(env, 'DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/dijital_miras');
+  return {
+    port: Number(env.PORT ?? 3000),
+    databaseUrl,
+    schedulerDatabaseUrl: env.SCHEDULER_DATABASE_URL || databaseUrl,
+    jwtSecret: required(env, 'JWT_SECRET', 'gelistirme-jwt-sirri-uretimde-degistirin'),
+    otpSecret: required(env, 'OTP_SECRET', 'gelistirme-otp-sirri-uretimde-degistirin'),
+    cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === '1' : env.NODE_ENV === 'production',
+    forceHttps: env.FORCE_HTTPS === '1',
+    appUrl: env.APP_URL ?? 'http://localhost:5173',
+    mailFrom: env.MAIL_FROM ?? 'Dijital Miras <bildirim@dijitalmiras.local>',
+    devTools: env.DM_DEV_TOOLS === '1' && env.NODE_ENV !== 'production',
+    scanCron: env.SCAN_CRON ?? '0 3 * * *',
+    outboxCron: env.OUTBOX_CRON ?? '*/15 * * * * *',
+    startJobs: env.START_JOBS !== '0',
+    argon2:
+      env.DM_SERVER_ARGON2 === 'fast'
+        ? { iterations: 1, memorySize: 1024, parallelism: 1 }
+        : { iterations: 2, memorySize: 19 * 1024, parallelism: 1 },
+    webDist: env.WEB_DIST ?? null,
+  };
+}

@@ -1,0 +1,1065 @@
+openapi: 3.0.3
+info:
+  title: Dijital Miras API
+  version: 1.0.0
+  description: |
+    Sıfır Bilgi Dijital Miras Kasası REST API sözleşmesi (BMT-315).
+    Şifreli alanlar Base64 taşınır. Hata yanıtı her yerde {"kod","mesaj","olayNo"} biçimindedir.
+    Oturum belirteci HttpOnly, Secure, SameSite=Strict çerezde taşınır (dm_oturum).
+servers:
+  - url: /api
+security:
+  - cookieAuth: []
+tags:
+  - name: Hesap
+  - name: Kasa
+  - name: Parça
+  - name: Yaşam Kanıtı
+  - name: Portal
+  - name: Yönetici
+  - name: Geliştirme
+
+paths:
+  /consent:
+    get:
+      tags: [Hesap]
+      security: []
+      summary: Güncel aydınlatma metni (KB-6)
+      responses:
+        '200':
+          description: Aydınlatma metni
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentResponse' }
+
+  /auth/register:
+    post:
+      tags: [Hesap]
+      security: []
+      summary: Hesap oluştur (UC-01)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/verify-email:
+    post:
+      tags: [Hesap]
+      security: []
+      summary: E-posta doğrulama bağlantısını onayla
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 16, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /auth/resend-verification:
+    post:
+      tags: [Hesap]
+      security: []
+      summary: Doğrulama e-postasını yeniden gönder (UC-01 A3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /auth/login:
+    post:
+      tags: [Hesap]
+      security: []
+      summary: Sahip veya yönetici girişi
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Oturum açıldı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/logout:
+    post:
+      tags: [Hesap]
+      summary: Oturumu kapat
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /auth/reauth:
+    post:
+      tags: [Hesap]
+      summary: Ana parolayla yeniden kimlik doğrulama
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReauthRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /auth/me:
+    get:
+      tags: [Hesap]
+      summary: Oturumdaki kullanıcı
+      responses:
+        '200':
+          description: Kullanıcı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /auth/otp/request:
+    post:
+      tags: [Portal]
+      security: []
+      summary: Mirasçı/güvenilir kişi için e-posta kodu iste (FR-4.7.1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/otp/verify:
+    post:
+      tags: [Portal]
+      security: []
+      summary: E-posta koduyla portal girişi
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerifyRequest' }
+      responses:
+        '200':
+          description: Oturum açıldı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /account/consent:
+    post:
+      tags: [Hesap]
+      summary: Yeni aydınlatma metni sürümünü onayla (Dİ-6.1.6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /account/password:
+    put:
+      tags: [Hesap]
+      summary: Ana parolayı değiştir; kasa anahtarları yeniden sarmalanmış gelir (FR-4.6.3–4.6.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /vaults:
+    get:
+      tags: [Kasa]
+      summary: Sahibin kasaları
+      responses:
+        '200':
+          description: Kasa listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VaultSummary' }
+    post:
+      tags: [Kasa]
+      summary: Kasa oluştur (UC-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateVaultRequest' }
+      responses:
+        '201':
+          description: Oluşturulan kasa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultSummary' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Kasa]
+      summary: Kasa ayrıntısı
+      responses:
+        '200':
+          description: Kasa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/assets:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Kasa]
+      summary: Kasanın şifreli varlıkları
+      responses:
+        '200':
+          description: Varlık listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AssetDto' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Kasa]
+      summary: Şifreli varlık ekle (UC-03); aynı Idempotency-Key ile en fazla bir kayıt oluşur (FR-4.2.5)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAssetRequest' }
+      responses:
+        '201':
+          description: Kaydedilen varlık
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetDto' }
+        '200':
+          description: Aynı istek anahtarıyla daha önce kaydedilmiş varlık
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/heirs:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Kasa]
+      summary: Mirasçı belirle (UC-04)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddHeirRequest' }
+      responses:
+        '201':
+          description: Mirasçı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeirDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/heirs/{hid}/grant:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: hid
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Kasa]
+      summary: Kasa erişim yetkisi ver (UC-05)
+      responses:
+        '200':
+          description: Mirasçı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeirDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Kasa]
+      summary: Kasa erişim yetkisini geri al (UC-05)
+      responses:
+        '200':
+          description: Mirasçı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeirDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/threshold:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Parça]
+      summary: K/N eşiğini kaydet (FR-4.4.1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThresholdRequest' }
+      responses:
+        '200':
+          description: Kasa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultSummary' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/shares:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Parça]
+      summary: İlk parça dağıtımı; yalnız taahhüt özetleri gelir (UC-06)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DistributeSharesRequest' }
+      responses:
+        '201':
+          description: Kasa ayrıntısı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultDetail' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/shares/{idx}/delivered:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: idx
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1, maximum: 10 }
+    post:
+      tags: [Parça]
+      summary: Parça kartını "Teslim edildi" işaretle
+      responses:
+        '200':
+          description: Kasa ayrıntısı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /vaults/{id}/rekey:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Parça]
+      summary: Parçaları yeniden oluştur; yeni sürüm, yeniden şifrelenmiş varlıklar ve özetler tek işlemde (UC-06 A2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RekeyRequest' }
+      responses:
+        '200':
+          description: Kasa ayrıntısı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultDetail' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /liveness/status:
+    get:
+      tags: [Yaşam Kanıtı]
+      summary: Yaşam kanıtı durumu ve kademe çizelgesi
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LivenessStatus' }
+
+  /liveness/confirm:
+    post:
+      tags: [Yaşam Kanıtı]
+      summary: Hayattayım — süreci durdur (UC-07, FR-4.5.6–4.5.9)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LivenessConfirmRequest' }
+      responses:
+        '200':
+          description: Güncel durum
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LivenessStatus' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /settings/interval:
+    put:
+      tags: [Yaşam Kanıtı]
+      summary: Yaşam kanıtı aralığı (FR-4.6.1–4.6.2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntervalRequest' }
+      responses:
+        '200':
+          description: Güncel durum
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LivenessStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /portal/vaults:
+    get:
+      tags: [Portal]
+      summary: Mirasçının kasaları ve güvenilir kişinin açık talepleri
+      responses:
+        '200':
+          description: Portal görünümü
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalOverview' }
+
+  /claims:
+    post:
+      tags: [Portal]
+      summary: Miras erişim talebi oluştur (UC-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateClaimRequest' }
+      responses:
+        '201':
+          description: Talep
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDto' }
+        '200':
+          description: Mevcut açık talep (UC-09 A3)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /claims/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Portal]
+      summary: Talep durumu
+      responses:
+        '200':
+          description: Talep
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDto' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /claims/{id}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Portal]
+      summary: Anahtar parçası sun (UC-11)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitShareRequest' }
+      responses:
+        '201':
+          description: Talep
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /claims/{id}/package:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Portal]
+      summary: Şifreli kasa paketi; BR-07 (a)–(e) sağlanmadıkça gönderilmez (UC-10)
+      responses:
+        '200':
+          description: Paket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimPackage' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /claims/{id}/excluded:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Portal]
+      summary: Tarayıcıda taahhüdü tutmayan parçaları dışla (UC-10 A3, FR-4.9.6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExcludeSharesRequest' }
+      responses:
+        '200':
+          description: Talep
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDto' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /admin/audit:
+    get:
+      tags: [Yönetici]
+      summary: Denetim günlüğü (UC-12)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: event, in: query, schema: { type: string, maxLength: 40 } }
+        - { name: vaultId, in: query, schema: { type: string, format: uuid } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        '200':
+          description: Kayıtlar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /dev/clock:
+    post:
+      tags: [Geliştirme]
+      security: []
+      summary: Test saatini ileri sar (yalnız DM_DEV_TOOLS=1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [advanceMinutes]
+              additionalProperties: false
+              properties:
+                advanceMinutes: { type: integer, minimum: 0, maximum: 1000000 }
+      responses:
+        '200':
+          description: Saat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [now]
+                properties:
+                  now: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /dev/run-jobs:
+    post:
+      tags: [Geliştirme]
+      security: []
+      summary: Günlük taramayı ve e-posta kuyruğunu hemen çalıştır (yalnız DM_DEV_TOOLS=1)
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /dev/mails:
+    get:
+      tags: [Geliştirme]
+      security: []
+      summary: SMTP sunucusu olmadan gösterim için bellek içi posta kutusu (yalnız DM_DEV_TOOLS=1 ve DM_DEV_MAILBOX=1)
+      responses:
+        '200':
+          description: Son 50 ileti
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [to, subject, text, at]
+                  properties:
+                    to: { type: string }
+                    subject: { type: string }
+                    text: { type: string }
+                    at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: dm_oturum
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Ok:
+      description: Başarılı
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OkResponse' }
+    Error:
+      description: Hata
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorBody' }
+
+  schemas:
+    B64:
+      type: string
+      pattern: '^[A-Za-z0-9+/]*={0,2}$'
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+    Commitment:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, enum: [true] }
+    ErrorBody:
+      type: object
+      required: [kod, mesaj, olayNo]
+      properties:
+        kod: { type: string }
+        mesaj: { type: string }
+        olayNo: { type: string }
+    ConsentResponse:
+      type: object
+      required: [version, text]
+      properties:
+        version: { type: integer }
+        text: { type: string }
+    RegisterRequest:
+      type: object
+      required: [email, authVerifier, consentVersion, consent]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        authVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+        consentVersion: { type: integer, minimum: 1 }
+        consent: { type: boolean, enum: [true] }
+    LoginRequest:
+      type: object
+      required: [email, authVerifier]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        authVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+    ReauthRequest:
+      type: object
+      required: [authVerifier]
+      additionalProperties: false
+      properties:
+        authVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+    OtpRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+    OtpVerifyRequest:
+      type: object
+      required: [email, code]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    MeResponse:
+      type: object
+      required: [role, email, userId, consentRequired, isHeir, isTrustee]
+      properties:
+        role: { type: string, enum: [SAHIP, YONETICI, PORTAL] }
+        email: { type: string }
+        userId: { type: string, nullable: true }
+        consentRequired: { type: boolean }
+        isHeir: { type: boolean }
+        isTrustee: { type: boolean }
+    ChangePasswordRequest:
+      type: object
+      required: [currentAuthVerifier, newAuthVerifier, vaultKeys]
+      additionalProperties: false
+      properties:
+        currentAuthVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+        newAuthVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+        vaultKeys:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [vaultId, wrappedKey]
+            additionalProperties: false
+            properties:
+              vaultId: { type: string, format: uuid }
+              wrappedKey: { allOf: [{ $ref: '#/components/schemas/B64' }], maxLength: 200 }
+    CreateVaultRequest:
+      type: object
+      required: [nameEnc, wrappedKey]
+      additionalProperties: false
+      properties:
+        nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
+        wrappedKey: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 200 }
+    VaultSummary:
+      type: object
+      required: [id, shortId, nameEnc, wrappedKey, state, keyVersion, k, n, assetCount, activeHeirCount, deliveredShareCount, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        shortId: { type: string }
+        nameEnc: { type: string }
+        wrappedKey: { type: string }
+        state: { type: string, enum: [TASLAK, HAZIR, ONAY_SURECINDE, TALEBE_ACIK] }
+        keyVersion: { type: integer }
+        k: { type: integer, nullable: true }
+        n: { type: integer, nullable: true }
+        assetCount: { type: integer }
+        activeHeirCount: { type: integer }
+        deliveredShareCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+    HeirDto:
+      type: object
+      required: [id, email, nameEnc, grant]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        nameEnc: { type: string }
+        grant: { type: string, enum: [YOK, AKTIF, GERI_ALINDI] }
+    ShareDto:
+      type: object
+      required: [index, keyVersion, state, trusteeEmail, trusteeNameEnc, commitment]
+      properties:
+        index: { type: integer }
+        keyVersion: { type: integer }
+        state: { type: string, enum: [DAGITIM_BEKLIYOR, DAGITILDI, GECERSIZ] }
+        trusteeEmail: { type: string }
+        trusteeNameEnc: { type: string }
+        commitment: { type: string }
+    ProcessDto:
+      type: object
+      required: [id, state, startedAt, endsAt, stagesSent]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [SURUYOR, SURE_DOLDU, SAHIP_IPTAL] }
+        startedAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        stagesSent: { type: array, items: { type: integer } }
+    VaultDetail:
+      allOf:
+        - $ref: '#/components/schemas/VaultSummary'
+        - type: object
+          required: [heirs, shares, process]
+          properties:
+            heirs: { type: array, items: { $ref: '#/components/schemas/HeirDto' } }
+            shares: { type: array, items: { $ref: '#/components/schemas/ShareDto' } }
+            process:
+              type: object
+              nullable: true
+              allOf: [{ $ref: '#/components/schemas/ProcessDto' }]
+    AssetDto:
+      type: object
+      required: [id, iv, blob, keyVersion, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        iv: { type: string }
+        blob: { type: string }
+        keyVersion: { type: integer }
+        createdAt: { type: string, format: date-time }
+    CreateAssetRequest:
+      type: object
+      required: [iv, blob]
+      additionalProperties: false
+      properties:
+        iv: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 16, maxLength: 16 }
+        # 1 MB düz içerik + JSON sarmalayıcı + GCM etiketi, Base64 ile ~1.8 MB
+        blob: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 1900000 }
+    AddHeirRequest:
+      type: object
+      required: [email, nameEnc]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
+    ThresholdRequest:
+      type: object
+      required: [k, n]
+      additionalProperties: false
+      properties:
+        k: { type: integer }
+        n: { type: integer }
+    TrusteeShareInput:
+      type: object
+      required: [index, email, nameEnc, commitment]
+      additionalProperties: false
+      properties:
+        index: { type: integer, minimum: 1, maximum: 10 }
+        email: { $ref: '#/components/schemas/Email' }
+        nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
+        commitment: { $ref: '#/components/schemas/Commitment' }
+    DistributeSharesRequest:
+      type: object
+      required: [keyVersion, k, trustees]
+      additionalProperties: false
+      properties:
+        keyVersion: { type: integer, minimum: 1 }
+        k: { type: integer }
+        trustees:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/TrusteeShareInput' }
+    RekeyRequest:
+      type: object
+      required: [newKeyVersion, wrappedKey, nameEnc, k, assets, heirs, trustees]
+      additionalProperties: false
+      properties:
+        newKeyVersion: { type: integer, minimum: 2 }
+        wrappedKey: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 200 }
+        nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
+        k: { type: integer }
+        assets:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [id, iv, blob]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              iv: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 16, maxLength: 16 }
+              blob: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 1900000 }
+        heirs:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, nameEnc]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
+        trustees:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/TrusteeShareInput' }
+    LivenessVaultStatus:
+      type: object
+      required: [vaultId, shortId, state, process]
+      properties:
+        vaultId: { type: string, format: uuid }
+        shortId: { type: string }
+        state: { type: string }
+        process:
+          type: object
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ProcessDto' }]
+    LivenessStatus:
+      type: object
+      required: [intervalDays, lastProofAt, deadline, now, vaults]
+      properties:
+        intervalDays: { type: integer }
+        lastProofAt: { type: string, format: date-time }
+        deadline: { type: string, format: date-time }
+        now: { type: string, format: date-time }
+        vaults: { type: array, items: { $ref: '#/components/schemas/LivenessVaultStatus' } }
+    LivenessConfirmRequest:
+      type: object
+      required: [authVerifier]
+      additionalProperties: false
+      properties:
+        authVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
+    IntervalRequest:
+      type: object
+      required: [intervalDays]
+      additionalProperties: false
+      properties:
+        intervalDays: { type: integer }
+    PortalOverview:
+      type: object
+      required: [heir, trustee]
+      properties:
+        heir:
+          type: array
+          items:
+            type: object
+            required: [vaultId, shortId, ownerEmail, vaultState, grant, claim]
+            properties:
+              vaultId: { type: string, format: uuid }
+              shortId: { type: string }
+              ownerEmail: { type: string }
+              vaultState: { type: string }
+              grant: { type: string }
+              claim:
+                type: object
+                nullable: true
+                required: [id, state, count, k]
+                properties:
+                  id: { type: string, format: uuid }
+                  state: { type: string }
+                  count: { type: integer }
+                  k: { type: integer }
+        trustee:
+          type: array
+          items:
+            type: object
+            required: [claimId, vaultId, shortId, ownerEmail, keyVersion, k, count, state, indices, submittedIndices, publicKey]
+            properties:
+              claimId: { type: string, format: uuid }
+              vaultId: { type: string, format: uuid }
+              shortId: { type: string }
+              ownerEmail: { type: string }
+              keyVersion: { type: integer }
+              k: { type: integer }
+              count: { type: integer }
+              state: { type: string }
+              indices: { type: array, items: { type: integer } }
+              submittedIndices: { type: array, items: { type: integer } }
+              publicKey: { type: string }
+    CreateClaimRequest:
+      type: object
+      required: [vaultId, publicKey, wrappedPrivateKey]
+      additionalProperties: false
+      properties:
+        vaultId: { type: string, format: uuid }
+        publicKey: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 100, maxLength: 1000 }
+        wrappedPrivateKey: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 100, maxLength: 4000 }
+    ClaimDto:
+      type: object
+      required: [id, vaultId, shortId, state, count, k, keyVersion, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        vaultId: { type: string, format: uuid }
+        shortId: { type: string }
+        state: { type: string, enum: [PARCA_BEKLIYOR, ERISIME_HAZIR, IPTAL] }
+        count: { type: integer }
+        k: { type: integer }
+        keyVersion: { type: integer }
+        createdAt: { type: string, format: date-time }
+    SubmitShareRequest:
+      type: object
+      required: [index, keyVersion, commitment, encryptedShare]
+      additionalProperties: false
+      properties:
+        index: { type: integer, minimum: 1, maximum: 10 }
+        keyVersion: { type: integer, minimum: 1 }
+        commitment: { $ref: '#/components/schemas/Commitment' }
+        encryptedShare: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 100, maxLength: 1000 }
+    ClaimPackage:
+      type: object
+      required: [claimId, vaultId, shortId, keyVersion, k, wrappedPrivateKey, nameEnc, submissions, assets]
+      properties:
+        claimId: { type: string, format: uuid }
+        vaultId: { type: string, format: uuid }
+        shortId: { type: string }
+        keyVersion: { type: integer }
+        k: { type: integer }
+        wrappedPrivateKey: { type: string }
+        nameEnc: { type: string }
+        submissions:
+          type: array
+          items:
+            type: object
+            required: [index, commitment, encryptedShare]
+            properties:
+              index: { type: integer }
+              commitment: { type: string }
+              encryptedShare: { type: string }
+        assets:
+          type: array
+          items:
+            type: object
+            required: [id, iv, blob]
+            properties:
+              id: { type: string, format: uuid }
+              iv: { type: string }
+              blob: { type: string }
+    ExcludeSharesRequest:
+      type: object
+      required: [indices]
+      additionalProperties: false
+      properties:
+        indices:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: integer, minimum: 1, maximum: 10 }
+    AuditPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, event, actorRole, actorId, vaultId, result, reason]
+            properties:
+              id: { type: integer }
+              at: { type: string, format: date-time }
+              event: { type: string }
+              actorRole: { type: string }
+              actorId: { type: string, nullable: true }
+              vaultId: { type: string, nullable: true }
+              result: { type: string }
+              reason: { type: string, nullable: true }

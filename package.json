@@ -1,0 +1,33 @@
+{
+  "name": "dijital-miras",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Dijital Miras: Sıfır Bilgi Dijital Miras Kasası (BMT-315)",
+  "type": "module",
+  "workspaces": [
+    "güvenlik_mimarisi",
+    "kriptografi",
+    "arka_plan_servisleri",
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "postinstall": "node scripts/patch-embedded-postgres.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "dev:db": "npm run dev:db -w @dm/api",
+    "dev:api": "npm run dev -w @dm/api",
+    "dev:web": "npm run dev -w @dm/web",
+    "build:web": "npm run build -w @dm/web"
+  },
+  "devDependencies": {
+    "@types/node": "20.11.30",
+    "typescript": "5.6.3",
+    "tsx": "4.19.1",
+    "vitest": "2.1.4",
+    "@vitest/coverage-v8": "2.1.4"
+  }
+}
