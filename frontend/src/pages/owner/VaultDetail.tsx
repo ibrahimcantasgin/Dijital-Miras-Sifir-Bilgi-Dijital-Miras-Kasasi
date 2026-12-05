@@ -1,26 +1,29 @@
-/** Kasa ayrıntısı ve varlıklar (UC-03, Şekil 3.1). Varlık tarayıcıda AES-256-GCM ile şifrelenir. */
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+/** Kasa paneli (Figma 01, UC-03): durum, hazırlık uyarısı, özet sayılar ve varlık listesi. */
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { decryptAsset, encryptAsset, type AssetPlain } from '@dm/crypto';
-import { ASSET_TYPES, type AssetDto, type AssetType } from '@dm/shared';
-import { get, post } from '../../api';
-import { Field, Notice, Progress, Select, StateBadge, TextArea, useTask } from '../../ui';
-import { LOCKED, lockedMessage, useVault } from '../../vaults';
-import { AssetView, readFileB64, toPlain, TYPE_FIELDS, TYPE_LABELS, validateDraft, type AssetDraft, type DraftErrors } from '../../assets';
+import { decryptAsset, type AssetPlain } from '@dm/crypto';
+import { get } from '../../api';
+import { AssetView, downloadAssetFile, TYPE_META } from '../../assets';
+import { formatDay } from '../../format';
+import { Loading, Notice, PageHeader, Stat, StateBadge } from '../../ui';
+import { joinTr, LOCKED, lockedMessage, missingForReady, selectVault, useVault } from '../../vaults';
+import type { AssetDto } from '@dm/shared';
 
-function newKey(): string {
-  return crypto.randomUUID();
+interface Row {
+  id: string;
+  createdAt: string;
+  plain: AssetPlain | null;
 }
 
 export function VaultDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { vault, error, reload } = useVault(id!);
-  const [assets, setAssets] = useState<{ id: string; plain: AssetPlain | null }[] | null>(null);
-  const [draft, setDraft] = useState<AssetDraft>({ type: 'HESAP', title: '', fields: {} });
-  const [errs, setErrs] = useState<DraftErrors | null>(null);
-  const [idemKey, setIdemKey] = useState(newKey);
-  const [saved, setSaved] = useState<string | null>(null);
-  const task = useTask();
+  const { vault, error } = useVault(id);
+  const [assets, setAssets] = useState<Row[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (id) selectVault(id);
+  }, [id]);
 
   useEffect(() => {
     if (!vault) return;
@@ -30,9 +33,9 @@ export function VaultDetailPage() {
         await Promise.all(
           list.map(async (a) => {
             try {
-              return { id: a.id, plain: await decryptAsset(a, vault.key) };
+              return { id: a.id, createdAt: a.createdAt, plain: await decryptAsset(a, vault.key) };
             } catch {
-              return { id: a.id, plain: null };
+              return { id: a.id, createdAt: a.createdAt, plain: null };
             }
           }),
         ),
@@ -40,109 +43,88 @@ export function VaultDetailPage() {
     })().catch(() => setAssets([]));
   }, [vault]);
 
-  const locked = useMemo(() => !!vault && LOCKED.includes(vault.state), [vault]);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const v = validateDraft(draft);
-    setErrs(v);
-    setSaved(null);
-    if (v || !vault) return;
-    void task.run(async (step) => {
-      step('Varlık tarayıcıda şifreleniyor…', 30);
-      const enc = await encryptAsset(toPlain(draft), vault.key);
-      step('Şifreli varlık gönderiliyor…', 70);
-      // FR-4.2.5: aynı istek anahtarı ile yeniden gönderim ikinci kayıt oluşturmaz (ağ kesintisi)
-      await post(`/vaults/${vault.id}/assets`, enc, { 'Idempotency-Key': idemKey });
-      setDraft({ type: draft.type, title: '', fields: {} });
-      setIdemKey(newKey());
-      setSaved('Varlık şifrelenerek kaydedildi.');
-      await reload();
-    });
-  };
-
   if (error) return <Notice kind="error">{error}</Notice>;
-  if (!vault) return <p role="status">Kasa yükleniyor…</p>;
+  if (!vault) return <Loading>Kasa yükleniyor…</Loading>;
+
+  const locked = LOCKED.includes(vault.state);
+  const missing = missingForReady(vault);
 
   return (
     <>
-      <p className="small">
-        <Link to="/kasalar">← Kasalarım</Link>
-      </p>
-      <div className="row">
-        <h1 style={{ margin: 0 }}>{vault.name}</h1>
-        <StateBadge state={vault.state} />
-      </div>
-      <p className="small muted">
-        Kısa kimlik <span className="mono">{vault.shortId}</span> · Anahtar sürümü {vault.keyVersion} ·{' '}
-        <Link to={`/mirascilar#${vault.id}`}>Mirasçılar</Link> · <Link to={`/guvenilir-kisiler#${vault.id}`}>Güvenilir kişiler ve parçalar</Link>
-      </p>
-      {locked && <Notice kind="warning">{lockedMessage}</Notice>}
+      <PageHeader
+        back={
+          <Link className="back" to="/kasalar?tumu">
+            ← Tüm kasalar
+          </Link>
+        }
+        title={vault.name}
+        subtitle="Varlıkların tarayıcıda şifrelenir."
+        side={<StateBadge state={vault.state} />}
+      />
 
-      <h2>Varlıklar</h2>
-      {!assets && <p role="status">Varlıklar çözülüyor…</p>}
-      {assets?.length === 0 && <p className="muted">Bu kasada henüz varlık yok.</p>}
-      {assets?.map((a) => (a.plain ? <AssetView key={a.id} asset={a.plain} /> : <Notice key={a.id} kind="error">Bir varlık çözülemedi (bütünlük doğrulaması başarısız).</Notice>))}
-
-      {!locked && (
-        <div className="card">
-          <h2>Varlık ekle</h2>
-          <Notice kind="error">{task.error ?? errs?.size}</Notice>
-          <Notice kind="success">{saved}</Notice>
-          <form onSubmit={submit} noValidate>
-            <Select
-              label="Tür"
-              required
-              value={draft.type}
-              onChange={(e) => setDraft({ type: e.target.value as AssetType, title: draft.title, fields: {} })}
-              options={ASSET_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
-            />
-            <Field label="Başlık" required maxLength={200} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} error={errs?.title} />
-            {TYPE_FIELDS[draft.type].map((f) =>
-              f.multiline ? (
-                <TextArea
-                  key={f.key}
-                  label={f.label}
-                  required={f.required}
-                  value={draft.fields[f.key] ?? ''}
-                  onChange={(val) => setDraft({ ...draft, fields: { ...draft.fields, [f.key]: val } })}
-                  error={errs?.fields[f.key]}
-                />
-              ) : (
-                <Field
-                  key={f.key}
-                  label={f.label}
-                  required={f.required}
-                  type={f.secret ? 'password' : 'text'}
-                  autoComplete="off"
-                  value={draft.fields[f.key] ?? ''}
-                  onChange={(e) => setDraft({ ...draft, fields: { ...draft.fields, [f.key]: e.target.value } })}
-                  error={errs?.fields[f.key]}
-                />
-              ),
-            )}
-            {draft.type === 'BELGE' && (
-              <Field
-                label="Dosya"
-                required
-                type="file"
-                hint="En fazla 1 MB. Dosya tarayıcınızda şifrelenir."
-                error={errs?.file}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  setDraft({ ...draft, file: f ? { name: f.name, mime: f.type, dataB64: await readFileB64(f) } : null });
-                }}
-              />
-            )}
-            {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
-            <div className="actions">
-              <button type="submit" disabled={!!task.busy}>
-                Şifrele ve kaydet
-              </button>
-            </div>
-          </form>
-        </div>
+      {missing.length > 0 && (
+        <Notice kind="warning" title="Kasa henüz hazır değil">
+          Eksik: {joinTr(missing)}.
+        </Notice>
       )}
+      {locked && <Notice kind="warning" title="Kasa kilitli">{lockedMessage}</Notice>}
+
+      <div className="stats">
+        <Stat value={vault.assetCount} label="Varlık" />
+        <Stat value={vault.activeHeirCount} label="Yetkili mirasçı" />
+        <Stat value={`${vault.deliveredShareCount} / ${vault.n ?? 0}`} label="Dağıtılan parça" />
+      </div>
+
+      <section className="card" aria-labelledby="varliklar">
+        <div className="card-head">
+          <h2 id="varliklar">Varlıklar</h2>
+          {!locked && (
+            <Link className="btn" to={`/kasalar/${vault.id}/varlik-ekle`}>
+              + Varlık Ekle
+            </Link>
+          )}
+        </div>
+        {!assets && <Loading>Varlıklar çözülüyor…</Loading>}
+        {assets?.length === 0 && <p className="muted">Bu kasada henüz varlık yok. “Varlık Ekle” ile ilk varlığını şifreleyerek kaydet.</p>}
+        <ul className="list">
+          {assets?.map((a) =>
+            a.plain ? (
+              <li key={a.id}>
+                <div className="list-row">
+                  <div className="main">
+                    <div className="title">{a.plain.title}</div>
+                    <div className="sub">
+                      {TYPE_META[a.plain.type] ?? a.plain.type} · {formatDay(a.createdAt)}
+                    </div>
+                  </div>
+                  <div className="side">
+                    {a.plain.file && (
+                      <button type="button" className="link" onClick={() => downloadAssetFile(a.plain!)}>
+                        İndir
+                      </button>
+                    )}
+                    <button type="button" className="link" aria-expanded={open === a.id} onClick={() => setOpen(open === a.id ? null : a.id)}>
+                      {open === a.id ? 'Gizle' : 'Görüntüle'}
+                    </button>
+                  </div>
+                </div>
+                {open === a.id && (
+                  <div className="list-detail">
+                    <AssetView asset={a.plain} />
+                  </div>
+                )}
+              </li>
+            ) : (
+              <li key={a.id} className="list-row">
+                <div className="main">
+                  <div className="title danger-text">Çözülemeyen varlık</div>
+                  <div className="sub">Bütünlük doğrulaması başarısız · {formatDay(a.createdAt)}</div>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      </section>
     </>
   );
 }

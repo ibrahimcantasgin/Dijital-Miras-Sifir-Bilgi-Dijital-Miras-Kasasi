@@ -1,0 +1,136 @@
+/**
+ * Sahip sayfalarının ortak kasa kancaları: kasa listesini alır, adları tarayıcıda çözer.
+ * Figma'da Mirasçılar / Güvenilir Kişiler ekranları tek kasa üzerinde çalışır; seçili kasa burada tutulur
+ * (yalnız bellekte; birden çok kasa varsa sayfa başlığındaki seçiciyle değiştirilir).
+ */
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { openText, sealText } from '@dm/crypto';
+import type { VaultDetail, VaultSummary } from '@dm/shared';
+import { get, errorText } from './api';
+import { useSession } from './session';
+
+export interface OpenVault extends VaultSummary {
+  name: string;
+}
+
+export function useVaults() {
+  const { vaultKey } = useSession();
+  const [vaults, setVaults] = useState<OpenVault[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      const list = await get<VaultSummary[]>('/vaults');
+      const open = await Promise.all(
+        list.map(async (v) => {
+          try {
+            return { ...v, name: await openText(v.nameEnc, await vaultKey(v)) };
+          } catch {
+            return { ...v, name: `Kasa ${v.shortId}` };
+          }
+        }),
+      );
+      setVaults(open);
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [vaultKey]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { vaults, error, reload };
+}
+
+export function useVault(id: string | null | undefined) {
+  const { vaultKey } = useSession();
+  const [vault, setVault] = useState<(VaultDetail & { name: string; key: CryptoKey }) | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    if (!id) return;
+    try {
+      const v = await get<VaultDetail>(`/vaults/${id}`);
+      const key = await vaultKey(v);
+      setVault({ ...v, key, name: await openText(v.nameEnc, key) });
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [id, vaultKey]);
+  useEffect(() => {
+    setVault((cur) => (cur && cur.id !== id ? null : cur));
+    void reload();
+  }, [reload, id]);
+  return { vault, error, reload, setVault };
+}
+
+// ---------- Seçili kasa ----------
+let selectedId: string | null = null;
+const listeners = new Set<() => void>();
+export function selectVault(id: string | null) {
+  selectedId = id;
+  listeners.forEach((l) => l());
+}
+function useSelectedId() {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => selectedId,
+  );
+}
+
+/** Kasa listesi + seçili kasa (seçim yoksa ilk kasa) */
+export function useCurrentVault() {
+  const { vaults, error } = useVaults();
+  const sel = useSelectedId();
+  const current = vaults?.find((v) => v.id === sel) ?? vaults?.[0] ?? null;
+  return { vaults, error, currentId: current?.id ?? null, current };
+}
+
+export function VaultSwitcher({ vaults, currentId }: { vaults: OpenVault[] | null; currentId: string | null }) {
+  if (!vaults || vaults.length < 2) return null;
+  return (
+    <label className="vault-select">
+      <span className="small muted">Kasa</span>
+      <select value={currentId ?? ''} onChange={(e) => selectVault(e.target.value)}>
+        {vaults.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Şifreli adı çözer; çözülemezse yer tutucu döndürür */
+export async function openName(sealed: string, key: CryptoKey, fallback = '—'): Promise<string> {
+  try {
+    return await openText(sealed, key);
+  } catch {
+    return fallback;
+  }
+}
+
+export { sealText };
+
+export const LOCKED = ['ONAY_SURECINDE', 'TALEBE_ACIK'];
+export const lockedMessage =
+  'Kasa onay sürecinde veya talebe açık olduğu için değişiklik yapılamaz. Yaşam kanıtı vererek süreci durdurabilirsin.';
+
+/** Kasa HAZIR olmak için eksikler (Figma 01: "Eksik: en az 1 yetkili mirasçı ve parça dağıtımı.") */
+export function missingForReady(v: Pick<VaultSummary, 'state' | 'assetCount' | 'activeHeirCount' | 'n' | 'deliveredShareCount'>): string[] {
+  if (v.state !== 'TASLAK') return [];
+  const m: string[] = [];
+  if (v.assetCount < 1) m.push('en az 1 varlık');
+  if (v.activeHeirCount < 1) m.push('en az 1 yetkili mirasçı');
+  if (!v.n) m.push('parça dağıtımı');
+  else if (v.deliveredShareCount < v.n) m.push('tüm parça kartlarının teslimi');
+  return m;
+}
+
+export function joinTr(items: string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} ve ${items[items.length - 1]}`;
+}

@@ -5,12 +5,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CONSENT_VERSION, type ConsentResponse, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
-import { get, post, errorText } from '../../api';
+import { DEMO, get, post, errorText } from '../../api';
 import { useSession } from '../../session';
 import { Field, Notice, Progress, useTask } from '../../ui';
 
 export function UnlockPage() {
-  const { me, setKek } = useSession();
+  const { me, setKek, logout } = useSession();
   const [password, setPassword] = useState('');
   const { busy, error, run } = useTask();
   const submit = (e: FormEvent) => {
@@ -20,25 +20,36 @@ export function UnlockPage() {
       const { authVerifier, kek } = await deriveForAccount(me!.email, password);
       step('Doğrulanıyor…', 80);
       await post('/auth/reauth', { authVerifier });
+      if (DEMO) {
+        const { ensureOwnerSeed } = await import('../../demo/server');
+        await ensureOwnerSeed(kek, me!.email);
+      }
       setPassword('');
       setKek(kek);
     });
   };
   return (
-    <div className="card" style={{ maxWidth: 480, margin: '0 auto' }}>
-      <h1>Kasaların kilidini açın</h1>
-      <p>Güvenliğiniz için şifreleme anahtarları yalnız bu sekmenin belleğinde tutulur. Devam etmek için ana parolanızı girin.</p>
-      <Notice kind="error">{error}</Notice>
+    <>
+      <h1>Kasalarının kilidini aç</h1>
+      <p className="lead">
+        Güvenliğin için şifreleme anahtarları yalnız bu sekmenin belleğinde tutulur. Devam etmek için ana parolanı gir ({me?.email}).
+      </p>
+      <Notice kind="error" compact>
+        {error}
+      </Notice>
       <form onSubmit={submit}>
         <Field label="Ana parola" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         {busy && <Progress text={busy.text} value={busy.value} />}
-        <div className="actions">
-          <button type="submit" disabled={!!busy}>
-            Kilidi aç
-          </button>
-        </div>
+        <button type="submit" className="block" disabled={!!busy || !password}>
+          Kilidi Aç
+        </button>
       </form>
-    </div>
+      <div className="auth-links">
+        <button type="button" className="link" onClick={() => void logout()}>
+          Farklı hesapla giriş yap
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -51,10 +62,12 @@ export function ConsentRenew() {
     get<ConsentResponse>('/consent').then(setC, (e) => setErr(errorText(e)));
   }, []);
   return (
-    <div className="card">
+    <>
       <h1>Aydınlatma metni güncellendi</h1>
-      <p>Devam etmeden önce güncel aydınlatma metnini okuyup onaylayın.</p>
-      <Notice kind="error">{err}</Notice>
+      <p className="lead">Devam etmeden önce güncel aydınlatma metnini okuyup onayla.</p>
+      <Notice kind="error" compact>
+        {err}
+      </Notice>
       {c && <div className="consent-text">{c.text}</div>}
       <div className="check" style={{ marginTop: '1rem' }}>
         <input id="c2" type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
@@ -78,6 +91,6 @@ export function ConsentRenew() {
           Onayla ve devam et
         </button>
       </div>
-    </div>
+    </>
   );
 }

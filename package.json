@@ -21,7 +21,8 @@
     "dev:db": "npm run dev:db -w @dm/api",
     "dev:api": "npm run dev -w @dm/api",
     "dev:web": "npm run dev -w @dm/web",
-    "build:web": "npm run build -w @dm/web"
+    "build:web": "npm run build -w @dm/web",
+    "dev:demo": "npm run demo -w @dm/web"
   },
   "devDependencies": {
     "@types/node": "20.11.30",

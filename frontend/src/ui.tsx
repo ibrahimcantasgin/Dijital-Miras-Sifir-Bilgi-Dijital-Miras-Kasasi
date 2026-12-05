@@ -1,24 +1,46 @@
 /**
- * Ortak arayüz parçaları; Bölüm 3.1 arayüz kurallarını uygular:
+ * Ortak arayüz parçaları; Bölüm 3.1 arayüz kurallarını Figma görünümüyle uygular:
  * AK-03 görünür etiket ve "(zorunlu)", AK-04 alan hatası "✕" ve kırmızı çerçeve, işlem hatası sayfa üstünde,
  * AK-05 aşama metni + ilerleme çubuğu ve devre dışı düğme, AK-06 durum metinle ve ekran okuyucuya duyurulur,
  * AK-07 onay penceresi (Esc kapatır).
  */
-import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react';
 import { STATE_LABELS } from '@dm/shared';
 import { errorText } from './api';
+import { IconCheck } from './icons';
 
-export function Field(
-  props: { label: string; required?: boolean; error?: string | null; hint?: string } & InputHTMLAttributes<HTMLInputElement>,
-) {
-  const { label, required, error, hint, ...rest } = props;
+type FieldProps = {
+  label: string;
+  required?: boolean;
+  error?: string | null;
+  hint?: string;
+  className?: string;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'className'>;
+
+export function Field(props: FieldProps) {
+  const { label, required, error, hint, className, ...rest } = props;
   const id = useId();
   return (
-    <div className={`field${error ? ' field--error' : ''}`}>
+    <div className={`field${error ? ' field--error' : ''}${className ? ` ${className}` : ''}`}>
       <label htmlFor={id}>
         {label} {required && <span className="req">(zorunlu)</span>}
       </label>
-      <input id={id} required={required} aria-invalid={!!error} aria-describedby={error ? `${id}-e` : hint ? `${id}-h` : undefined} {...rest} />
+      <input
+        id={id}
+        required={required}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${id}-e` : hint ? `${id}-h` : undefined}
+        {...rest}
+      />
       {hint && !error && (
         <small id={`${id}-h`} className="hint">
           {hint}
@@ -33,17 +55,38 @@ export function Field(
   );
 }
 
-export function TextArea(props: { label: string; required?: boolean; value: string; onChange(v: string): void; rows?: number; hint?: string; error?: string | null }) {
+export function TextArea(props: {
+  label: string;
+  required?: boolean;
+  value: string;
+  onChange(v: string): void;
+  rows?: number;
+  hint?: string;
+  error?: string | null;
+  className?: string;
+}) {
   const id = useId();
   return (
-    <div className={`field${props.error ? ' field--error' : ''}`}>
+    <div className={`field${props.error ? ' field--error' : ''}${props.className ? ` ${props.className}` : ''}`}>
       <label htmlFor={id}>
         {props.label} {props.required && <span className="req">(zorunlu)</span>}
       </label>
-      <textarea id={id} rows={props.rows ?? 4} required={props.required} value={props.value} onChange={(e) => props.onChange(e.target.value)} aria-invalid={!!props.error} />
-      {props.hint && !props.error && <small className="hint">{props.hint}</small>}
+      <textarea
+        id={id}
+        rows={props.rows ?? 3}
+        required={props.required}
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        aria-invalid={!!props.error}
+        aria-describedby={props.error ? `${id}-e` : props.hint ? `${id}-h` : undefined}
+      />
+      {props.hint && !props.error && (
+        <small id={`${id}-h`} className="hint">
+          {props.hint}
+        </small>
+      )}
       {props.error && (
-        <small className="field-error" role="alert">
+        <small id={`${id}-e`} className="field-error" role="alert">
           ✕ {props.error}
         </small>
       )}
@@ -51,11 +94,16 @@ export function TextArea(props: { label: string; required?: boolean; value: stri
   );
 }
 
-export function Select(props: { label: string; required?: boolean; options: { value: string; label: string }[] } & SelectHTMLAttributes<HTMLSelectElement>) {
-  const { label, required, options, ...rest } = props;
+export function Select(
+  props: { label: string; required?: boolean; options: { value: string; label: string }[]; className?: string } & Omit<
+    SelectHTMLAttributes<HTMLSelectElement>,
+    'className'
+  >,
+) {
+  const { label, required, options, className, ...rest } = props;
   const id = useId();
   return (
-    <div className="field">
+    <div className={`field${className ? ` ${className}` : ''}`}>
       <label htmlFor={id}>
         {label} {required && <span className="req">(zorunlu)</span>}
       </label>
@@ -71,27 +119,106 @@ export function Select(props: { label: string; required?: boolean; options: { va
 }
 
 /** İşlem hatası / bilgi kutusu. role=alert veya status ile ekran okuyucuya duyurulur. */
-export function Notice({ kind, children }: { kind: 'error' | 'info' | 'success' | 'warning'; children: ReactNode }) {
-  if (!children) return null;
-  const icon = { error: '✕', info: 'ℹ', success: '✓', warning: '!' }[kind];
+export function Notice({
+  kind,
+  title,
+  children,
+  compact,
+}: {
+  kind: 'error' | 'info' | 'success' | 'warning';
+  title?: string;
+  children?: ReactNode;
+  compact?: boolean;
+}) {
+  if (!children && !title) return null;
+  const icon = kind === 'success' ? <IconCheck /> : kind === 'info' ? 'i' : '!';
   return (
-    <div className={`notice notice--${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
-      <span aria-hidden="true">{icon}</span> {children}
+    <div className={`notice notice--${kind}${compact ? ' notice--compact' : ''}`} role={kind === 'error' ? 'alert' : 'status'}>
+      <span className="ic" aria-hidden="true">
+        {icon}
+      </span>
+      <div className="body">
+        {title && <strong>{title}</strong>}
+        {children}
+      </div>
     </div>
   );
 }
 
-/** Durum etiketi: renk + metin (durum yalnız renkle verilmez) */
-export function StateBadge({ state }: { state: string }) {
-  return <span className={`badge badge--${state.toLowerCase()}`}>{STATE_LABELS[state] ?? state}</span>;
+export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info';
+
+const STATE_TONES: Record<string, Tone> = {
+  TASLAK: 'warn',
+  HAZIR: 'ok',
+  ONAY_SURECINDE: 'warn',
+  TALEBE_ACIK: 'danger',
+  SURUYOR: 'warn',
+  SURE_DOLDU: 'danger',
+  SAHIP_IPTAL: 'neutral',
+  YOK: 'neutral',
+  AKTIF: 'ok',
+  GERI_ALINDI: 'neutral',
+  DAGITIM_BEKLIYOR: 'warn',
+  DAGITILDI: 'ok',
+  GECERSIZ: 'danger',
+  PARCA_BEKLIYOR: 'info',
+  ERISIME_HAZIR: 'ok',
+  IPTAL: 'danger',
+};
+
+export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return <span className={`badge badge--${tone}`}>{children}</span>;
 }
 
+/** Durum etiketi: renk + metin (durum yalnız renkle verilmez) */
+export function StateBadge({ state, label }: { state: string; label?: string }) {
+  return <Badge tone={STATE_TONES[state] ?? 'neutral'}>{label ?? STATE_LABELS[state] ?? state}</Badge>;
+}
+
+/** İlerleme çubuğu ve aşama metni ("Şifreleniyor… %60") */
 export function Progress({ text, value }: { text: string; value?: number }) {
+  const pct = value === undefined ? undefined : Math.max(0, Math.min(100, Math.round(value)));
   return (
     <div className="progress" role="status" aria-live="polite">
-      <div className="progress-text">{text}</div>
-      <progress max={100} value={value} aria-label={text} />
+      <div className="bar" role="progressbar" aria-label={text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <div style={{ width: `${pct ?? 15}%` }} />
+      </div>
+      <div className="progress-text">
+        {text}
+        {pct !== undefined && ` %${pct}`}
+      </div>
     </div>
+  );
+}
+
+/** Sayfa başlığı: başlık, alt başlık ve sağda durum rozeti (AK-05: kasa durumu her sahip sayfasında görünür) */
+export function PageHeader({ title, subtitle, side, back }: { title: ReactNode; subtitle?: ReactNode; side?: ReactNode; back?: ReactNode }) {
+  return (
+    <div className="page-head">
+      <div className="grow">
+        {back}
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      {side && <div className="head-side">{side}</div>}
+    </div>
+  );
+}
+
+export function Stat({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <div className="stat">
+      <strong>{value}</strong>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+export function Loading({ children = 'Yükleniyor…' }: { children?: ReactNode }) {
+  return (
+    <p role="status" className="loading">
+      {children}
+    </p>
   );
 }
 
@@ -118,7 +245,14 @@ export function useTask() {
 }
 
 /** AK-07 onay penceresi; Esc kapatır, odak pencere içinde başlar */
-export function ConfirmDialog(props: { title: string; children: ReactNode; confirmText: string; danger?: boolean; onConfirm(): void; onCancel(): void }) {
+export function ConfirmDialog(props: {
+  title: string;
+  children: ReactNode;
+  confirmText: string;
+  danger?: boolean;
+  onConfirm(): void;
+  onCancel(): void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;

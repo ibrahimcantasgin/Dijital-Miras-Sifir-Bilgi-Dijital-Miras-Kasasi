@@ -11,17 +11,36 @@ export const TYPE_LABELS: Record<AssetType, string> = {
   NOT: 'Serbest not',
 };
 
-/** Türe göre form alanları: [anahtar, etiket, zorunlu, gizli mi] */
-export const TYPE_FIELDS: Record<AssetType, { key: string; label: string; required: boolean; secret?: boolean; multiline?: boolean }[]> = {
+/** Figma 02: tür seçim düğmeleri */
+export const TYPE_CHIPS: Record<AssetType, string> = {
+  HESAP: 'Hesap',
+  KRIPTO: 'Kripto notu',
+  BELGE: 'Belge',
+  NOT: 'Not',
+};
+
+/** Figma 01/10: liste satırındaki alt bilgi */
+export const TYPE_META: Record<AssetType, string> = {
+  HESAP: 'Hesap bilgisi',
+  KRIPTO: 'Kripto cüzdan notu',
+  BELGE: 'Belge',
+  NOT: 'Not',
+};
+
+/** Türe göre form alanları: anahtar (şifreli içerikte saklanan ad), etiket, zorunluluk, gizli mi, yarım genişlik mi */
+export const TYPE_FIELDS: Record<
+  AssetType,
+  { key: string; label: string; required: boolean; secret?: boolean; multiline?: boolean; half?: boolean }[]
+> = {
   HESAP: [
     { key: 'Hizmet / adres', label: 'Hizmet veya web adresi', required: true },
-    { key: 'Kullanıcı adı', label: 'Kullanıcı adı / e-posta', required: true },
-    { key: 'Parola', label: 'Parola', required: false, secret: true },
-    { key: 'Not', label: 'Not', required: false, multiline: true },
+    { key: 'Kullanıcı adı', label: 'Kullanıcı adı', required: true, half: true },
+    { key: 'Parola', label: 'Parola', required: false, secret: true, half: true },
+    { key: 'Not', label: 'Mirasçıya not', required: false },
   ],
   KRIPTO: [
-    { key: 'Cüzdan / ağ', label: 'Cüzdan veya ağ', required: true },
-    { key: 'Adres', label: 'Cüzdan adresi', required: false },
+    { key: 'Cüzdan / ağ', label: 'Cüzdan veya ağ', required: true, half: true },
+    { key: 'Adres', label: 'Cüzdan adresi', required: false, half: true },
     { key: 'Kurtarma ifadesi', label: 'Kurtarma ifadesi / özel anahtar', required: true, secret: true, multiline: true },
   ],
   BELGE: [{ key: 'Açıklama', label: 'Açıklama', required: false, multiline: true }],
@@ -85,42 +104,44 @@ function SecretValue({ value }: { value: string }) {
   );
 }
 
+/** Belge varlığının dosyasını indirir (yalnız tarayıcıda çözülmüş veriden) */
+export function downloadAssetFile(asset: AssetPlain) {
+  if (!asset.file) return;
+  const bin = atob(asset.file.dataB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  downloadBlob(asset.file.name, bytes, asset.file.mime || 'application/octet-stream');
+}
+
+/** Varlığın açılmış alanları (liste satırının altında gösterilir). Sahip ve mirasçı aynı görüntüleyiciyi kullanır. */
 export function AssetView({ asset }: { asset: AssetPlain }) {
   const secretKeys = new Set(TYPE_FIELDS[asset.type]?.filter((f) => f.secret).map((f) => f.key));
   return (
-    <article className="asset">
-      <div className="row">
-        <strong>{asset.title}</strong>
-        <span className="spacer" />
-        <span className="small muted">{TYPE_LABELS[asset.type] ?? asset.type}</span>
-      </div>
+    <div className="asset">
       <dl>
         {Object.entries(asset.fields).map(([k, v]) => (
           <div key={k} style={{ display: 'contents' }}>
             <dt>{k}</dt>
-            <dd style={{ whiteSpace: 'pre-wrap' }}>{secretKeys.has(k) ? <SecretValue value={v} /> : v}</dd>
+            <dd>{secretKeys.has(k) ? <SecretValue value={v} /> : v}</dd>
           </div>
         ))}
         {asset.file && (
           <>
             <dt>Dosya</dt>
             <dd>
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  const bin = atob(asset.file!.dataB64);
-                  const bytes = new Uint8Array(bin.length);
-                  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                  downloadBlob(asset.file!.name, bytes, asset.file!.mime || 'application/octet-stream');
-                }}
-              >
+              <button type="button" className="link" onClick={() => downloadAssetFile(asset)}>
                 {asset.file.name} dosyasını indir
               </button>
             </dd>
           </>
         )}
+        {!asset.file && Object.keys(asset.fields).length === 0 && (
+          <>
+            <dt>İçerik</dt>
+            <dd className="muted">Ek alan yok.</dd>
+          </>
+        )}
       </dl>
-    </article>
+    </div>
   );
 }

@@ -1,19 +1,43 @@
-/** Yaşam kanıtı: son tarih, kademe çizelgesi ve onay (UC-07, Şekil 3.4). Onay ana parolayla verilir. */
+/**
+ * Yaşam kanıtı (Figma 05, UC-07, Şekil 3.4): geri sayım, hatırlatma kademeleri ve "Hayattayım" onayı.
+ * Onay ana parolayla verilir; açık süreçleri durdurur ve bekleyen talepleri iptal eder.
+ */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { deriveForAccount } from '@dm/crypto';
-import { formatDateTr, PROCESS_DAYS, STAGE_DAYS, type LivenessStatus } from '@dm/shared';
+import { PROCESS_DAYS, STAGE_DAYS, type LivenessStatus, type LivenessVaultStatus } from '@dm/shared';
 import { get, post, errorText } from '../../api';
+import { daysUntil, formatDay } from '../../format';
 import { useSession } from '../../session';
-import { Field, Notice, Progress, StateBadge, useTask } from '../../ui';
+import { Field, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
+import { IconCheck } from '../../icons';
+import { useVaults } from '../../vaults';
 
-const DAY = 24 * 3600 * 1000;
+function Stages({ sent }: { sent: number[] }) {
+  return (
+    <ol className="stages" aria-label="Hatırlatma kademeleri">
+      {STAGE_DAYS.map((d) => {
+        const done = sent.includes(d);
+        return (
+          <li key={d} className={done ? 'done' : ''}>
+            <span className="dot" aria-hidden="true" />
+            <span>
+              {d}. gün<span className="sr-only">{done ? ': hatırlatma gönderildi' : ': bekliyor'}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 export function LivenessPage() {
   const { me } = useSession();
+  const { vaults } = useVaults();
   const [st, setSt] = useState<LivenessStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [password, setPassword] = useState('');
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ deadline: string } | null>(null);
+  const [touched, setTouched] = useState(false);
   const task = useTask();
 
   const load = useCallback(async () => {
@@ -30,80 +54,130 @@ export function LivenessPage() {
   const confirm = (e: FormEvent) => {
     e.preventDefault();
     setDone(null);
+    setTouched(true);
+    if (!password) return;
     void task.run(async (step) => {
-      step('Ana parola doğrulanıyor…', 50);
+      step('Ana paroladan anahtar türetiliyor…', 40);
       const { authVerifier } = await deriveForAccount(me!.email, password);
+      step('Yaşam kanıtı kaydediliyor…', 80);
       const s = await post<LivenessStatus>('/liveness/confirm', { authVerifier });
       setPassword('');
+      setTouched(false);
       setSt(s);
-      setDone('Yaşam kanıtınız kaydedildi. Açık süreçler durduruldu ve bekleyen talepler iptal edildi.');
+      setDone({ deadline: s.deadline });
     });
   };
 
   if (err) return <Notice kind="error">{err}</Notice>;
-  if (!st) return <p role="status">Yükleniyor…</p>;
-  const now = new Date(st.now).getTime();
-  const deadline = new Date(st.deadline).getTime();
-  const daysLeft = Math.ceil((deadline - now) / DAY);
-  const open = st.vaults.filter((v) => v.process);
+  if (!st) return <Loading />;
+
+  const nameOf = (v: LivenessVaultStatus) => vaults?.find((x) => x.id === v.vaultId)?.name ?? `Kasa ${v.shortId}`;
+  const open = st.vaults.filter((v) => v.process && v.process.state !== 'SAHIP_IPTAL').sort((a, b) => a.process!.endsAt.localeCompare(b.process!.endsAt));
+  const focus = open[0];
+  const anyTalep = st.vaults.some((v) => v.state === 'TALEBE_ACIK');
+  const headState = anyTalep ? 'TALEBE_ACIK' : focus ? 'ONAY_SURECINDE' : st.vaults.length && st.vaults.every((v) => v.state === 'HAZIR') ? 'HAZIR' : null;
 
   return (
     <>
-      <h1>Yaşam kanıtı</h1>
-      <Notice kind="success">{done}</Notice>
-      {open.length > 0 && (
-        <Notice kind="warning">
-          {open.length} kasa için onay süreci açık. {PROCESS_DAYS} gün içinde onay vermezseniz kasa mirasçı talebine açılır.
-        </Notice>
-      )}
-      <div className="card">
-        <p>
-          Son yaşam kanıtı: <strong>{formatDateTr(new Date(st.lastProofAt))}</strong>
-          <br />
-          Aralık: <strong>{st.intervalDays} gün</strong> · Sonraki son tarih: <strong>{formatDateTr(new Date(st.deadline))}</strong>{' '}
-          {daysLeft >= 0 ? `(${daysLeft} gün kaldı)` : '(geçti)'}
-        </p>
-        <form onSubmit={confirm}>
-          <Field label="Ana parola" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-          {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
-          <Notice kind="error">{task.error}</Notice>
-          <div className="actions">
-            <button type="submit" disabled={!!task.busy || !password}>
-              Hayattayım, onayla
+      <PageHeader
+        title="Yaşam Kanıtı"
+        subtitle={`Her ${st.intervalDays} günde bir hayatta olduğunu onayla. Son onay: ${formatDay(st.lastProofAt)}.`}
+        side={headState && <StateBadge state={headState} />}
+      />
+
+      <section className="card" aria-labelledby="geri-sayim" style={{ paddingTop: '1.6rem' }}>
+        {focus ? (
+          <>
+            <div className="big-count warn" id="geri-sayim">
+              <strong>{daysUntil(focus.process!.endsAt, st.now)}</strong>
+              <span>gün kaldı</span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
+              {focus.state === 'TALEBE_ACIK'
+                ? `${nameOf(focus)} mirasçı talebine açıldı. Hayattaysan aşağıdan onay vererek süreci ve tüm talepleri durdurabilirsin.`
+                : `Onay vermezsen ${formatDay(focus.process!.endsAt)}'de ${open.length > 1 ? `${nameOf(focus)}` : 'kasa'} mirasçılara açılır.`}
+            </p>
+            <Stages sent={focus.process!.stagesSent} />
+            <p className="muted small" style={{ margin: 0 }}>
+              Hatırlatma e-postaları: {focus.process!.stagesSent.length} gönderildi, {STAGE_DAYS.length - focus.process!.stagesSent.length} bekliyor ·{' '}
+              {PROCESS_DAYS}. günün sonunda kasa talebe açılır.
+            </p>
+            {open.length > 1 && (
+              <ul className="list" style={{ marginTop: '1.4rem', borderTop: '1px solid var(--line)' }}>
+                {open.map((v) => (
+                  <li className="list-row" key={v.vaultId}>
+                    <div className="main">
+                      <div className="title">{nameOf(v)}</div>
+                      <div className="sub">
+                        Bitiş {formatDay(v.process!.endsAt)} · {v.process!.stagesSent.length}/{STAGE_DAYS.length} hatırlatma
+                      </div>
+                    </div>
+                    <div className="side">
+                      <StateBadge state={v.state} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="big-count ok" id="geri-sayim">
+              <strong>{daysUntil(st.deadline, st.now)}</strong>
+              <span>gün kaldı</span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
+              Sonraki son tarih {formatDay(st.deadline)}. Bu tarihe kadar onay vermezsen ilk hatırlatma gider ve {PROCESS_DAYS} günlük onay süreci başlar.
+            </p>
+            <Stages sent={[]} />
+            <p className="muted small" style={{ margin: 0 }}>
+              Açık onay süreci yok. Aralığı Güvenlik sayfasından değiştirebilirsin.
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className="card" aria-labelledby="hayattayim">
+        <h2 id="hayattayim" style={{ marginBottom: '0.8rem' }}>
+          Hayattayım
+        </h2>
+        <div className="form-grid" style={{ alignItems: 'start', gap: '0 3.5rem' }}>
+          <form onSubmit={confirm} noValidate>
+            <Notice kind="error" compact>
+              {task.error}
+            </Notice>
+            <Field
+              label="Ana parola"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={touched && !password ? 'Onay için ana parolanı gir.' : null}
+            />
+            {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
+            <button type="submit" className="block" disabled={!!task.busy}>
+              {focus ? 'Süreci Durdur' : 'Hayattayım, Onayla'}
             </button>
-          </div>
-        </form>
-      </div>
-      <h2>Kasalar</h2>
-      {st.vaults.map((v) => (
-        <div className="card" key={v.vaultId}>
-          <div className="row">
-            <strong className="mono">{v.shortId}</strong>
-            <StateBadge state={v.state} />
-            {v.process && <StateBadge state={v.process.state} />}
-          </div>
-          {v.process ? (
-            <>
-              <p className="small">
-                Süreç başlangıcı {formatDateTr(new Date(v.process.startedAt))}; bitiş {formatDateTr(new Date(v.process.endsAt))}.
-              </p>
-              <ol className="timeline" aria-label="Hatırlatma kademeleri">
-                {STAGE_DAYS.map((d) => {
-                  const sent = v.process!.stagesSent.includes(d);
-                  return (
-                    <li key={d} className={sent ? 'done' : ''}>
-                      {d}. gün: {sent ? '✓ gönderildi' : 'bekliyor'}
-                    </li>
-                  );
-                })}
-                <li className={v.process.state === 'SURE_DOLDU' ? 'done' : ''}>{PROCESS_DAYS}. gün: talebe açılır</li>
-              </ol>
-            </>
+          </form>
+          {done ? (
+            <div className="result-panel" role="status" style={{ marginTop: '0.5rem' }}>
+              <strong>
+                <IconCheck className="" />
+                Onaylandı
+              </strong>
+              <p>{st.vaults.some((v) => v.state === 'HAZIR') ? 'Kasa yeniden HAZIR durumda.' : 'Yaşam kanıtın kaydedildi.'}</p>
+              <p className="muted">Sonraki son tarih: {formatDay(done.deadline)}</p>
+            </div>
           ) : (
-            <p className="small muted">Açık süreç yok.</p>
+            <div className="result-panel neutral" style={{ marginTop: '0.5rem' }}>
+              <p className="muted">
+                Onay verdiğinde açık onay süreçleri durur, bekleyen mirasçı talepleri iptal edilir ve son tarih {st.intervalDays} gün ileri alınır.
+              </p>
+            </div>
           )}
         </div>
-      ))}
+      </section>
     </>
   );
 }
