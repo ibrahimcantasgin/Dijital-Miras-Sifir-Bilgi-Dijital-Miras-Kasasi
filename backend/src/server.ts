@@ -1,4 +1,5 @@
-/** API süreci: migration, bağlantı havuzları, zamanlanmış işler ve HTTP sunucusu. */
+/** API süreci: migration, bağlantı havuzları, zamanlanmış işler ve HTTP sunucusu. Ayarlar backend/.env dosyasından okunur. */
+import 'dotenv/config';
 import { clock, createMemoryMailer, createSmtpMailer, smtpConfigFromEnv, startJobs } from '@dm/background';
 import { loadConfig } from './config.js';
 import { asPoolLike, createPool } from './db.js';

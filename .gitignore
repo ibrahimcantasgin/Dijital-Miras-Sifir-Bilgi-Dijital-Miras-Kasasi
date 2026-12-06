@@ -1,10 +1,4 @@
 node_modules/
 dist/
-coverage/
 .env
-.env.*
-!.env.example
-.pgdata/
-.pgdata-*/
 *.log
-.DS_Store
