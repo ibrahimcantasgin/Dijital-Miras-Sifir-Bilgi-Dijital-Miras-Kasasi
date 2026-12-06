@@ -1,21 +1,15 @@
-/** Kasalarım: kasa listesi ve yeni kasa (UC-02). Kasa anahtarı tarayıcıda üretilir, KEK ile sarmalanıp gönderilir. */
+/**
+ * Kasalarım (UC-02): kasa kartları ve yeni kasa. Tek kasa varsa doğrudan kasa paneline (Figma 01) gidilir.
+ * Kasa anahtarı tarayıcıda üretilir, KEK ile sarmalanıp gönderilir.
+ */
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { generateVaultKey, sealText, wrapKey } from '@dm/crypto';
 import type { VaultSummary } from '@dm/shared';
 import { post } from '../../api';
 import { useSession } from '../../session';
-import { Field, Notice, Progress, StateBadge, useTask } from '../../ui';
-import { useVaults } from '../../vaults';
-
-function readinessHint(v: VaultSummary): string | null {
-  if (v.state !== 'TASLAK') return null;
-  const missing: string[] = [];
-  if (v.assetCount < 1) missing.push('en az bir varlık');
-  if (v.activeHeirCount < 1) missing.push('yetkili bir mirasçı');
-  if (!v.n || v.deliveredShareCount < v.n) missing.push('tüm parça kartlarının teslimi');
-  return missing.length ? `HAZIR olması için: ${missing.join(', ')}.` : null;
-}
+import { Field, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
+import { missingForReady, selectVault, useVaults } from '../../vaults';
 
 export function VaultsPage() {
   const { kek } = useSession();
@@ -24,6 +18,8 @@ export function VaultsPage() {
   const [touched, setTouched] = useState(false);
   const task = useTask();
   const nav = useNavigate();
+  const location = useLocation();
+  const showAll = new URLSearchParams(location.search).has('tumu');
 
   const create = (e: FormEvent) => {
     e.preventDefault();
@@ -39,55 +35,66 @@ export function VaultsPage() {
       setName('');
       setTouched(false);
       await reload();
+      selectVault(v.id);
       nav(`/kasalar/${v.id}`);
     });
   };
 
+  if (vaults && vaults.length === 1 && !showAll) return <Navigate to={`/kasalar/${vaults[0].id}`} replace />;
+
   return (
     <>
-      <h1>Kasalarım</h1>
+      <PageHeader title="Kasalarım" subtitle="Varlıkların tarayıcıda şifrelenir; sunucu kasa adını bile göremez." />
       <Notice kind="error">{error}</Notice>
-      {!vaults && !error && <p role="status">Kasalar yükleniyor…</p>}
-      {vaults && vaults.length === 0 && <Notice kind="info">Henüz kasanız yok. Aşağıdan ilk kasanızı oluşturun.</Notice>}
-      <div className="grid">
-        {vaults?.map((v) => (
-          <div className="card" key={v.id}>
-            <div className="row">
-              <h2 style={{ margin: 0 }}>
-                <Link to={`/kasalar/${v.id}`}>{v.name}</Link>
-              </h2>
-              <span className="spacer" />
-              <StateBadge state={v.state} />
-            </div>
-            <p className="small muted">
-              Kısa kimlik <span className="mono">{v.shortId}</span> · Anahtar sürümü {v.keyVersion}
-            </p>
-            <ul className="small">
-              <li>{v.assetCount} varlık</li>
-              <li>{v.activeHeirCount} yetkili mirasçı</li>
-              <li>{v.n ? `Eşik ${v.k}/${v.n}; ${v.deliveredShareCount} kart teslim edildi` : 'Parçalar henüz oluşturulmadı'}</li>
-            </ul>
-            {readinessHint(v) && <p className="small">{readinessHint(v)}</p>}
-          </div>
-        ))}
-      </div>
+      {!vaults && !error && <Loading>Kasalar yükleniyor…</Loading>}
+      {vaults && vaults.length === 0 && (
+        <Notice kind="info" title="Henüz kasan yok">
+          Aşağıdan ilk kasanı oluştur; ardından varlık, mirasçı ve güvenilir kişi ekleyebilirsin.
+        </Notice>
+      )}
+      {vaults && vaults.length > 0 && (
+        <div className="vault-grid">
+          {vaults.map((v) => {
+            const missing = missingForReady(v);
+            return (
+              <Link className="card vault-card" key={v.id} to={`/kasalar/${v.id}`} onClick={() => selectVault(v.id)}>
+                <div className="row">
+                  <h2>{v.name}</h2>
+                  <span className="spacer" />
+                  <StateBadge state={v.state} />
+                </div>
+                <div className="meta">
+                  <span>
+                    {v.assetCount} varlık · {v.activeHeirCount} yetkili mirasçı
+                  </span>
+                  <span>{v.n ? `Eşik ${v.k}/${v.n} · ${v.deliveredShareCount} kart teslim edildi` : 'Parçalar henüz oluşturulmadı'}</span>
+                  {missing.length > 0 && <span className="warn-text">Eksik: {missing.join(', ')}</span>}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
       <div className="card">
         <h2>Yeni kasa</h2>
-        <Notice kind="error">{task.error}</Notice>
+        <Notice kind="error" compact>
+          {task.error}
+        </Notice>
         <form onSubmit={create} noValidate>
           <Field
             label="Kasa adı"
             required
             maxLength={100}
+            placeholder="ör. Aile Kasası"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            hint="Ad tarayıcınızda şifrelenir; sunucu göremez."
+            hint="Ad tarayıcında şifrelenir; sunucu göremez."
             error={touched && !name.trim() ? 'Kasa adı boş olamaz.' : null}
           />
           {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
           <div className="actions">
             <button type="submit" disabled={!!task.busy}>
-              Kasa oluştur
+              + Kasa Oluştur
             </button>
           </div>
         </form>

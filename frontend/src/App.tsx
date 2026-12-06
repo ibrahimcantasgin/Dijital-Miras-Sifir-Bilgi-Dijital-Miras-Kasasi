@@ -1,101 +1,56 @@
-/** Yönlendirme ve rol menüsü (AK-01). */
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom';
+/** Yönlendirme ve rol bazlı yerleşim (AK-01). Oturumlu sayfalar yan menülü iskelette, giriş sayfaları ayrı yerleşimde. */
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Role } from '@dm/shared';
 import { checkSupport } from '@dm/crypto';
+import { DEMO } from './api';
 import { useSession } from './session';
-import { Notice } from './ui';
+import { Loading, Notice } from './ui';
+import { AppShell, AuthLayout } from './layout';
 import { ConsentPage, LoginPage, RegisterPage, VerifyEmailPage } from './pages/public';
 import { ConsentRenew, UnlockPage } from './pages/owner/Unlock';
 import { VaultsPage } from './pages/owner/Vaults';
 import { VaultDetailPage } from './pages/owner/VaultDetail';
+import { AddAssetPage } from './pages/owner/AddAsset';
 import { HeirsPage } from './pages/owner/Heirs';
 import { TrusteesPage } from './pages/owner/Trustees';
 import { LivenessPage } from './pages/owner/Liveness';
 import { SecurityPage } from './pages/owner/Security';
 import { PortalLoginPage } from './pages/portal/PortalLogin';
 import { HeirVaultsPage, HeirClaimsPage, HelpPage } from './pages/portal/Heir';
+import { ClaimStatusPage } from './pages/portal/ClaimStatus';
 import { ClaimViewPage } from './pages/portal/ClaimView';
 import { TrusteeClaimsPage } from './pages/portal/Trustee';
 import { AuditPage } from './pages/admin/Audit';
 
-function menu(role: Role | undefined, isHeir: boolean, isTrustee: boolean): { to: string; label: string }[] {
-  if (role === Role.SAHIP)
-    return [
-      { to: '/kasalar', label: 'Kasalarım' },
-      { to: '/mirascilar', label: 'Mirasçılar' },
-      { to: '/guvenilir-kisiler', label: 'Güvenilir Kişiler' },
-      { to: '/yasam-kaniti', label: 'Yaşam Kanıtı' },
-      { to: '/guvenlik', label: 'Güvenlik' },
-    ];
-  if (role === Role.YONETICI) return [{ to: '/denetim', label: 'Denetim Günlüğü' }];
-  if (role === Role.PORTAL) {
-    const items: { to: string; label: string }[] = [];
-    if (isHeir) items.push({ to: '/portal/kasalar', label: 'Kasalarım' }, { to: '/portal/talepler', label: 'Taleplerim' });
-    if (isTrustee) items.push({ to: '/portal/acik-talepler', label: 'Açık talepler' });
-    items.push({ to: '/portal/yardim', label: 'Yardım' });
-    return items;
-  }
-  return [];
-}
-
-function TopBar() {
-  const { me, logout } = useSession();
-  const nav = useNavigate();
-  const items = menu(me?.role, !!me?.isHeir, !!me?.isTrustee);
-  return (
-    <header className="topbar">
-      <Link className="brand" to="/">
-        Dijital Miras
-      </Link>
-      {items.length > 0 && (
-        <nav aria-label="Ana menü">
-          {items.map((i) => (
-            <NavLink key={i.to} to={i.to} className={({ isActive }) => (isActive ? 'active' : '')}>
-              {i.label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
-      {me ? (
-        <div className="row">
-          <span className="who">{me.email}</span>
-          <button
-            type="button"
-            onClick={async () => {
-              const portal = me.role === Role.PORTAL;
-              await logout();
-              nav(portal ? '/portal' : '/giris');
-            }}
-          >
-            Çıkış
-          </button>
-        </div>
-      ) : (
-        <nav aria-label="Giriş">
-          <NavLink to="/giris">Sahip girişi</NavLink>
-          <NavLink to="/portal">Mirasçı / güvenilir kişi</NavLink>
-        </nav>
-      )}
-    </header>
-  );
-}
+// Demo paneli yalnız `npm run dev:demo` ile yüklenir; üretim derlemesinde bu dal hiç yer almaz
+const DemoBar = DEMO ? lazy(() => import('./demo/DemoBar')) : null;
 
 /** Sahip sayfaları: oturum, güncel aydınlatma onayı ve bellekte KEK gerekir */
 function OwnerOnly({ children }: { children: ReactNode }) {
   const { me, kek } = useSession();
   if (!me) return <Navigate to="/giris" replace />;
   if (me.role !== Role.SAHIP) return <Navigate to="/" replace />;
-  if (me.consentRequired) return <ConsentRenew />;
-  if (!kek) return <UnlockPage />;
-  return <>{children}</>;
+  if (me.consentRequired)
+    return (
+      <AuthLayout>
+        <ConsentRenew />
+      </AuthLayout>
+    );
+  if (!kek)
+    return (
+      <AuthLayout>
+        <UnlockPage />
+      </AuthLayout>
+    );
+  return <AppShell>{children}</AppShell>;
 }
 
 function RoleOnly({ role, children, login }: { role: Role; children: ReactNode; login: string }) {
   const { me } = useSession();
   if (!me) return <Navigate to={login} replace />;
   if (me.role !== role) return <Navigate to="/" replace />;
-  return <>{children}</>;
+  return <AppShell>{children}</AppShell>;
 }
 
 function Home() {
@@ -106,58 +61,111 @@ function Home() {
   return <Navigate to={me.isHeir ? '/portal/kasalar' : me.isTrustee ? '/portal/acik-talepler' : '/portal/yardim'} replace />;
 }
 
+/** Yardım sayfası oturumsuz da açılır (e-postadaki bağlantı) */
+function HelpRoute() {
+  const { me } = useSession();
+  return me ? (
+    <AppShell>
+      <HelpPage />
+    </AppShell>
+  ) : (
+    <AuthLayout>
+      <HelpPage />
+    </AuthLayout>
+  );
+}
+
+const owner = (el: ReactNode) => <OwnerOnly>{el}</OwnerOnly>;
+const portal = (el: ReactNode) => (
+  <RoleOnly role={Role.PORTAL} login="/portal">
+    {el}
+  </RoleOnly>
+);
+const auth = (el: ReactNode) => <AuthLayout>{el}</AuthLayout>;
+
 export function App() {
   const { loading, expired } = useSession();
   const [supported, setSupported] = useState(true);
+  // Demo panelindeki bir eylem sayfaların verisini yeniden yükletmek için rotaları yeniden kurar
+  const [demoKey, setDemoKey] = useState(0);
   useEffect(() => setSupported(checkSupport()), []);
+  useEffect(() => {
+    if (!DEMO) return;
+    const h = () => setDemoKey((k) => k + 1);
+    window.addEventListener('dm-demo-refresh', h);
+    return () => window.removeEventListener('dm-demo-refresh', h);
+  }, []);
   return (
     <>
       <a href="#icerik" className="sr-only-focusable">
         İçeriğe geç
       </a>
-      <TopBar />
-      <main id="icerik">
-        {!supported && (
-          // FR-4.2.6: Web Crypto yoksa şifreleme işlemleri başlatılmaz; sunucu tarafı şifrelemeye geçilmez
-          <Notice kind="error">
-            Tarayıcınız gerekli şifreleme özelliklerini desteklemiyor. Chrome, Edge, Firefox 120 veya Safari 17 ve üzeri bir tarayıcı kullanın.
-          </Notice>
-        )}
-        {expired && <Notice kind="warning">Oturumunuz hareketsizlik nedeniyle kapandı. Lütfen yeniden giriş yapın.</Notice>}
-        {loading ? (
-          <p role="status">Yükleniyor…</p>
-        ) : (
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/giris" element={<LoginPage />} />
-            <Route path="/kayit" element={<RegisterPage />} />
-            <Route path="/dogrula" element={<VerifyEmailPage />} />
-            <Route path="/aydinlatma" element={<ConsentPage />} />
-            <Route path="/kasalar" element={<OwnerOnly><VaultsPage /></OwnerOnly>} />
-            <Route path="/kasalar/:id" element={<OwnerOnly><VaultDetailPage /></OwnerOnly>} />
-            <Route path="/mirascilar" element={<OwnerOnly><HeirsPage /></OwnerOnly>} />
-            <Route path="/guvenilir-kisiler" element={<OwnerOnly><TrusteesPage /></OwnerOnly>} />
-            <Route path="/yasam-kaniti" element={<OwnerOnly><LivenessPage /></OwnerOnly>} />
-            <Route path="/guvenlik" element={<OwnerOnly><SecurityPage /></OwnerOnly>} />
-            <Route path="/portal" element={<PortalLoginPage />} />
-            <Route path="/portal/kasalar" element={<RoleOnly role={Role.PORTAL} login="/portal"><HeirVaultsPage /></RoleOnly>} />
-            <Route path="/portal/talepler" element={<RoleOnly role={Role.PORTAL} login="/portal"><HeirClaimsPage /></RoleOnly>} />
-            <Route path="/portal/talep/:id" element={<RoleOnly role={Role.PORTAL} login="/portal"><ClaimViewPage /></RoleOnly>} />
-            <Route path="/portal/acik-talepler" element={<RoleOnly role={Role.PORTAL} login="/portal"><TrusteeClaimsPage /></RoleOnly>} />
-            <Route path="/portal/yardim" element={<HelpPage />} />
-            <Route path="/denetim" element={<RoleOnly role={Role.YONETICI} login="/giris"><AuditPage /></RoleOnly>} />
-            <Route
-              path="*"
-              element={
-                <div className="card">
-                  <h1>Sayfa bulunamadı</h1>
+      {(!supported || expired) && (
+        <div style={{ padding: '1rem 1rem 0' }}>
+          {!supported && (
+            // FR-4.2.6: Web Crypto yoksa şifreleme işlemleri başlatılmaz; sunucu tarafı şifrelemeye geçilmez
+            <Notice kind="error" compact>
+              Tarayıcın gerekli şifreleme özelliklerini desteklemiyor. Chrome, Edge, Firefox 120 veya Safari 17 ve üzeri bir tarayıcı kullan.
+            </Notice>
+          )}
+          {expired && (
+            <Notice kind="warning" compact>
+              Oturumun hareketsizlik nedeniyle kapandı. Lütfen yeniden giriş yap.
+            </Notice>
+          )}
+        </div>
+      )}
+      {loading ? (
+        <AuthLayout>
+          <Loading />
+        </AuthLayout>
+      ) : (
+        <Routes key={demoKey}>
+          <Route path="/" element={<Home />} />
+          <Route path="/giris" element={auth(<LoginPage />)} />
+          <Route path="/kayit" element={auth(<RegisterPage />)} />
+          <Route path="/dogrula" element={auth(<VerifyEmailPage />)} />
+          <Route path="/aydinlatma" element={auth(<ConsentPage />)} />
+          <Route path="/kasalar" element={owner(<VaultsPage />)} />
+          <Route path="/kasalar/:id" element={owner(<VaultDetailPage />)} />
+          <Route path="/kasalar/:id/varlik-ekle" element={owner(<AddAssetPage />)} />
+          <Route path="/mirascilar" element={owner(<HeirsPage />)} />
+          <Route path="/guvenilir-kisiler" element={owner(<TrusteesPage />)} />
+          <Route path="/yasam-kaniti" element={owner(<LivenessPage />)} />
+          <Route path="/guvenlik" element={owner(<SecurityPage />)} />
+          <Route path="/portal" element={auth(<PortalLoginPage />)} />
+          <Route path="/portal/kasalar" element={portal(<HeirVaultsPage />)} />
+          <Route path="/portal/talepler" element={portal(<HeirClaimsPage />)} />
+          <Route path="/portal/talep/:id" element={portal(<ClaimStatusPage />)} />
+          <Route path="/portal/talep/:id/icerik" element={portal(<ClaimViewPage />)} />
+          <Route path="/portal/acik-talepler" element={portal(<TrusteeClaimsPage />)} />
+          <Route path="/portal/yardim" element={<HelpRoute />} />
+          <Route
+            path="/denetim"
+            element={
+              <RoleOnly role={Role.YONETICI} login="/giris">
+                <AuditPage />
+              </RoleOnly>
+            }
+          />
+          <Route
+            path="*"
+            element={auth(
+              <>
+                <h1>Sayfa bulunamadı</h1>
+                <p className="lead">
                   <Link to="/">Ana sayfaya dön</Link>
-                </div>
-              }
-            />
-          </Routes>
-        )}
-      </main>
+                </p>
+              </>,
+            )}
+          />
+        </Routes>
+      )}
+      {DemoBar && (
+        <Suspense fallback={null}>
+          <DemoBar />
+        </Suspense>
+      )}
     </>
   );
 }

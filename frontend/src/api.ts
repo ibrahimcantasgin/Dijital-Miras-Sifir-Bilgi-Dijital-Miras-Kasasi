@@ -18,6 +18,9 @@ export class ApiError extends Error {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
+/** Demo modu (`npm run dev:demo`): istekler tarayıcıdaki sahte sunucuya gider. Üretim derlemesinde sabit false'tur. */
+export const DEMO = import.meta.env.VITE_DEMO === '1';
+
 /** Oturum düştüğünde uygulamaya haber verilir */
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
@@ -25,6 +28,15 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 export async function api<T>(method: Method, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  if (DEMO) {
+    const { demoApi } = await import('./demo/server');
+    try {
+      return await demoApi<T>(method, path, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && e.code === ErrorCode.OTURUM_GEREKLI) onUnauthorized?.();
+      throw e;
+    }
+  }
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {

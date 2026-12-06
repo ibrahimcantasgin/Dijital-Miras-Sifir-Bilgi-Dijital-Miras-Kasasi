@@ -1,5 +1,5 @@
 /**
- * Talep durumu ve içerik görüntüleme (UC-10). Paket yalnız BR-07 koşulları sağlanınca gelir; çözme tarayıcıda yapılır:
+ * Kasa içeriği (Figma 10, UC-10). Paket yalnız BR-07 koşulları sağlanınca gelir; çözme tarayıcıda yapılır:
  * talep parolası → özel anahtar → parçalar → taahhüt denetimi (FR-4.9.4) → Shamir birleştirme → AES-GCM doğrulama.
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -7,15 +7,19 @@ import { Link, useParams } from 'react-router-dom';
 import { combineShares, commitShare, CryptoError, decryptAsset, decryptShare, openText, unwrapPrivateKey, type AssetPlain } from '@dm/crypto';
 import type { ClaimDto, ClaimPackage } from '@dm/shared';
 import { get, post, errorText } from '../../api';
-import { AssetView } from '../../assets';
-import { Field, LegalNotice, Notice, Progress, StateBadge, useTask } from '../../ui';
+import { AssetView, downloadAssetFile, TYPE_META } from '../../assets';
+import { Field, LegalNotice, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
+import { usePortal } from './Heir';
 
 export function ClaimViewPage() {
   const { id } = useParams<{ id: string }>();
+  const { data } = usePortal();
   const [claim, setClaim] = useState<ClaimDto | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [password, setPassword] = useState('');
-  const [opened, setOpened] = useState<{ name: string; assets: AssetPlain[] } | null>(null);
+  const [pwErr, setPwErr] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ name: string; assets: AssetPlain[]; verified: number } | null>(null);
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   const task = useTask();
 
@@ -33,6 +37,7 @@ export function ClaimViewPage() {
   const open = (e: FormEvent) => {
     e.preventDefault();
     setWarn(null);
+    setPwErr(null);
     void task.run(async (step) => {
       step('Şifreli paket alınıyor…', 10);
       const pkg = await get<ClaimPackage>(`/claims/${id}/package`);
@@ -41,7 +46,9 @@ export function ClaimViewPage() {
       try {
         priv = await unwrapPrivateKey(pkg.wrappedPrivateKey, password);
       } catch {
-        throw new CryptoError('PAROLA_HATALI', 'Talep parolası hatalı. Talebi oluştururken belirlediğiniz parolayı girin.');
+        // AK-04: alan hatası alanın altında
+        setPwErr('Parola hatalı. Talebi oluştururken belirlediğin talep parolasını gir.');
+        return;
       }
       step('Parçalar çözülüp doğrulanıyor…', 55);
       const good: string[] = [];
@@ -60,74 +67,124 @@ export function ClaimViewPage() {
         const c = await post<ClaimDto>(`/claims/${id}/excluded`, { indices: bad });
         setClaim(c);
         if (good.length < pkg.k) {
-          setWarn(`${bad.length} parça doğrulanamadı ve dışlandı. Yeterli parça kalmadı (${good.length}/${pkg.k}); yeni parçalar sunulunca e-posta alacaksınız.`);
+          setWarn(`${bad.length} parça doğrulanamadı ve dışlandı. Yeterli parça kalmadı (${good.length}/${pkg.k}); yeni parçalar sunulunca e-posta alacaksın.`);
           return;
         }
         setWarn(`${bad.length} parça doğrulanamadı ve dışlandı; kalan parçalar yeterli.`);
       }
-      step('Kasa anahtarı yeniden oluşturuluyor…', 75);
+      step('Parçalar birleştiriliyor…', 75);
       const key = await combineShares(good);
       step('Varlıklar çözülüyor…', 90);
       let name: string;
       try {
         name = await openText(pkg.nameEnc, key);
       } catch {
-        throw new CryptoError('COZME_BASARISIZ', 'Kasa içeriği doğrulanamadı. Parçalar bu kasaya ait değil olabilir.');
+        throw new CryptoError('COZME_BASARISIZ', 'Kasa içeriği doğrulanamadı. Parçalar bu kasaya ait olmayabilir.');
       }
       const assets = await Promise.all(pkg.assets.map((a) => decryptAsset(a, key)));
       setPassword('');
-      setOpened({ name, assets });
+      setOpened({ name, assets, verified: good.length });
     });
   };
 
   if (err) return <Notice kind="error">{err}</Notice>;
-  if (!claim) return <p role="status">Yükleniyor…</p>;
+  if (!claim) return <Loading />;
+  const owner = data?.heir.find((v) => v.vaultId === claim.vaultId)?.ownerEmail;
+  const ready = claim.state === 'ERISIME_HAZIR';
 
   return (
     <>
-      <p className="small">
-        <Link to="/portal/kasalar">← Kasalarım</Link>
-      </p>
-      <h1>
-        Talep · <span className="mono">{claim.shortId}</span>
-      </h1>
+      <PageHeader
+        back={
+          <Link className="back" to={`/portal/talep/${claim.id}`}>
+            ← Talep durumu
+          </Link>
+        }
+        title="Kasa İçeriği"
+        subtitle={owner ? `${owner} kasası` : `Kasa ${claim.shortId}`}
+        side={<StateBadge state={claim.state} />}
+      />
       <LegalNotice />
-      <div className="card">
-        <p>
-          Durum: <StateBadge state={claim.state} /> · Sunulan geçerli parça: <strong>{claim.count}</strong> / {claim.k}
-        </p>
-        {claim.state === 'PARCA_BEKLIYOR' && <p className="muted">Güvenilir kişilerin parça sunması bekleniyor. Yeterli parça toplanınca e-posta alacaksınız.</p>}
-        {claim.state === 'IPTAL' && <Notice kind="warning">Bu talep iptal edildi. Kasa sahibi onay vermiş olabilir.</Notice>}
-        <button type="button" className="secondary" onClick={() => void load()}>
-          Durumu yenile
-        </button>
-      </div>
+      {!ready && !opened && (
+        <Notice kind="warning" title="İçerik henüz açılamaz">
+          Talep {claim.count}/{claim.k} parçada. Eşik sağlanınca e-posta alacaksın. <Link to={`/portal/talep/${claim.id}`}>Talep durumuna dön</Link>
+        </Notice>
+      )}
       <Notice kind="warning">{warn}</Notice>
-      {claim.state === 'ERISIME_HAZIR' && !opened && (
-        <div className="card">
-          <h2>İçeriği görüntüle</h2>
-          <Notice kind="error">{task.error}</Notice>
-          <form onSubmit={open}>
-            <Field label="Talep parolası" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-            {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
-            <div className="actions">
-              <button type="submit" disabled={!!task.busy || !password}>
-                Tarayıcımda çöz ve göster
+
+      {ready && !opened && (
+        <section className="card" aria-labelledby="kasayi-ac">
+          <h2 id="kasayi-ac" style={{ marginBottom: '0.8rem' }}>
+            Kasayı aç
+          </h2>
+          <Notice kind="error" compact>
+            {task.error}
+          </Notice>
+          <form onSubmit={open} noValidate className="inline-form" style={{ gridTemplateColumns: 'minmax(0, 1.7fr) minmax(0, 0.8fr) minmax(0, 0.7fr)' }}>
+            <Field
+              label="Talep parolası"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setPwErr(null);
+              }}
+              error={pwErr}
+            />
+            <div className="btn-cell">
+              <button type="submit" className="block" disabled={!!task.busy || !password}>
+                Birleştir ve Çöz
               </button>
             </div>
           </form>
-        </div>
+          {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
+        </section>
       )}
+
       {opened && (
-        <div className="card">
-          <h2>{opened.name}</h2>
-          <Notice kind="info">İçerik yalnız bu sekmede çözüldü; sayfayı kapattığınızda bellekten silinir.</Notice>
-          {opened.assets.length === 0 && <p className="muted">Kasada varlık yok.</p>}
-          {opened.assets.map((a, i) => (
-            <AssetView key={i} asset={a} />
-          ))}
-        </div>
+        <>
+          <Notice kind="success">
+            {opened.verified} parça doğrulandı, {opened.assets.length} varlık çözüldü.
+          </Notice>
+          <section className="card" aria-labelledby="cozulen">
+            <h2 id="cozulen">Varlıklar · {opened.name}</h2>
+            {opened.assets.length === 0 && <p className="muted">Kasada varlık yok.</p>}
+            <ul className="list">
+              {opened.assets.map((a, i) => (
+                <li key={i}>
+                  <div className="list-row">
+                    <div className="main">
+                      <div className="title">{a.title}</div>
+                      <div className="sub">{TYPE_META[a.type] ?? a.type}</div>
+                    </div>
+                    <div className="side">
+                      {a.file ? (
+                        <button type="button" className="link" onClick={() => downloadAssetFile(a)}>
+                          İndir
+                        </button>
+                      ) : null}
+                      {(!a.file || Object.keys(a.fields).length > 0) && (
+                        <button type="button" className="link" aria-expanded={openIdx === i} onClick={() => setOpenIdx(openIdx === i ? null : i)}>
+                          {openIdx === i ? 'Kapat' : 'Aç'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {openIdx === i && (
+                    <div className="list-detail">
+                      <AssetView asset={a} />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <p className="footnote">Çözülen içerik yalnızca bu sekmede tutulur; sayfayı kapattığında bellekten silinir.</p>
+        </>
       )}
     </>
   );
 }
+

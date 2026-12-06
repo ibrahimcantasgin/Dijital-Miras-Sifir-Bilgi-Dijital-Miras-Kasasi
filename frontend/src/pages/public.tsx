@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CONSENT_VERSION, PASSWORD_MIN_LENGTH, Role, normalizeEmail, type ConsentResponse, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
-import { get, post, errorText } from '../api';
+import { DEMO, get, post, errorText } from '../api';
 import { useSession } from '../session';
 import { Field, LegalNotice, Notice, Progress, useTask } from '../ui';
 
@@ -23,6 +23,11 @@ export function LoginPage() {
       const { authVerifier, kek } = await deriveForAccount(email, password);
       step('Giriş yapılıyor…', 80);
       const me = await post<MeResponse>('/auth/login', { email: normalizeEmail(email), authVerifier });
+      if (DEMO && me.role === Role.SAHIP) {
+        step('Demo verileri hazırlanıyor…', 90);
+        const { ensureOwnerSeed } = await import('../demo/server');
+        await ensureOwnerSeed(kek, me.email);
+      }
       setSession(me, me.role === Role.SAHIP ? kek : null);
       setPassword('');
       nav(me.role === Role.YONETICI ? '/denetim' : '/kasalar');
@@ -30,27 +35,34 @@ export function LoginPage() {
   };
 
   return (
-    <div className="card" style={{ maxWidth: 480, margin: '0 auto' }}>
+    <>
       <h1>Kasa sahibi girişi</h1>
-      <Notice kind="error">{error}</Notice>
+      <p className="lead">Ana parolan bu cihazdan çıkmaz; yalnız ondan türetilen doğrulayıcı gönderilir.</p>
+      {DEMO && (
+        <Notice kind="info" compact>
+          Demo modu: herhangi bir e-posta ve parola ile girebilirsin. “admin” ile başlayan e-posta yönetici olarak girer.
+        </Notice>
+      )}
+      <Notice kind="error" compact>
+        {error}
+      </Notice>
       <form onSubmit={submit}>
         <Field label="E-posta" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field label="Ana parola" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         {busy && <Progress text={busy.text} value={busy.value} />}
-        <div className="actions">
-          <button type="submit" disabled={!!busy}>
-            Giriş yap
-          </button>
-        </div>
+        <button type="submit" className="block" disabled={!!busy}>
+          Giriş Yap
+        </button>
       </form>
-      <p>
-        Hesabınız yok mu? <Link to="/kayit">Hesap oluşturun</Link>
-      </p>
-      <p className="small muted">
-        Mirasçı veya güvenilir kişiyseniz <Link to="/portal">portala e-posta kodu ile girin</Link>.
-      </p>
-      <p className="small muted">Ana parolanız bu cihazdan çıkmaz. Unutulursa kasalarınız kurtarılamaz.</p>
-    </div>
+      <div className="auth-links">
+        <span>
+          Hesabın yok mu? <Link to="/kayit">Hesap oluştur</Link>
+        </span>
+        <span>
+          Mirasçı veya güvenilir kişiysen <Link to="/portal">portala e-posta koduyla gir</Link>.
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -65,10 +77,10 @@ export function RegisterPage() {
   const { busy, error, run } = useTask();
 
   const errs = {
-    email: !EMAIL_RE.test(email) ? 'Geçerli bir e-posta adresi girin (ör. ad@ornek.com).' : null,
+    email: !EMAIL_RE.test(email) ? 'Geçerli bir e-posta adresi gir (ör. ad@ornek.com).' : null,
     password: password.length < PASSWORD_MIN_LENGTH ? `Ana parola en az ${PASSWORD_MIN_LENGTH} karakter olmalıdır.` : null,
-    password2: password2 !== password ? 'Parolalar eşleşmiyor; aynı parolayı iki kez yazın.' : null,
-    consent: !consent ? 'Devam etmek için aydınlatma metnini onaylayın.' : null,
+    password2: password2 !== password ? 'Parolalar eşleşmiyor; aynı parolayı iki kez yaz.' : null,
+    consent: !consent ? 'Devam etmek için aydınlatma metnini onayla.' : null,
   };
   const valid = !Object.values(errs).some(Boolean);
 
@@ -89,8 +101,8 @@ export function RegisterPage() {
 
   if (done)
     return (
-      <div className="card" style={{ maxWidth: 560, margin: '0 auto' }}>
-        <h1>E-postanızı doğrulayın</h1>
+      <>
+        <h1>E-postanı doğrula</h1>
         <Notice kind="success">
           Bu adres için hesap oluşturulabiliyorsa doğrulama bağlantısı gönderildi. Bağlantıyı açtıktan sonra giriş yapabilirsiniz.
         </Notice>
@@ -109,14 +121,17 @@ export function RegisterPage() {
         >
           Yeniden gönder
         </button>
-      </div>
+      </>
     );
 
   return (
-    <div className="card" style={{ maxWidth: 560, margin: '0 auto' }}>
+    <>
       <h1>Hesap oluştur</h1>
+      <p className="lead">Kasa sahibi hesabı. Ana parolan kasalarını açan tek anahtardır.</p>
       <LegalNotice />
-      <Notice kind="error">{error}</Notice>
+      <Notice kind="error" compact>
+        {error}
+      </Notice>
       <form onSubmit={submit} noValidate>
         <Field label="E-posta" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={touched ? errs.email : null} />
         <Field
@@ -126,7 +141,7 @@ export function RegisterPage() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint={`En az ${PASSWORD_MIN_LENGTH} karakter. Unutulursa kasa içeriği kurtarılamaz; sunucu parolanızı bilmez.`}
+          hint={`En az ${PASSWORD_MIN_LENGTH} karakter. Unutulursa kasa içeriği kurtarılamaz; sunucu parolanı bilmez.`}
           error={touched ? errs.password : null}
         />
         <Field label="Ana parola (tekrar)" type="password" autoComplete="new-password" required value={password2} onChange={(e) => setPassword2(e.target.value)} error={touched ? errs.password2 : null} />
@@ -145,13 +160,16 @@ export function RegisterPage() {
           </p>
         )}
         {busy && <Progress text={busy.text} value={busy.value} />}
-        <div className="actions">
-          <button type="submit" disabled={!!busy || (touched && !valid)}>
-            Hesap oluştur
-          </button>
-        </div>
+        <button type="submit" className="block" disabled={!!busy || (touched && !valid)}>
+          Hesap Oluştur
+        </button>
       </form>
-    </div>
+      <div className="auth-links">
+        <span>
+          Zaten hesabın var mı? <Link to="/giris">Giriş yap</Link>
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -173,7 +191,7 @@ export function VerifyEmailPage() {
       });
   }, [params]);
   return (
-    <div className="card" style={{ maxWidth: 560, margin: '0 auto' }}>
+    <>
       <h1>E-posta doğrulama</h1>
       {state === 'bekliyor' && <p role="status">Doğrulanıyor…</p>}
       {state === 'tamam' && (
@@ -182,7 +200,7 @@ export function VerifyEmailPage() {
         </Notice>
       )}
       {state === 'hata' && <Notice kind="error">{msg}</Notice>}
-    </div>
+    </>
   );
 }
 
@@ -193,10 +211,10 @@ export function ConsentPage() {
     get<ConsentResponse>('/consent').then(setC, (e) => setErr(errorText(e)));
   }, []);
   return (
-    <div className="card">
+    <>
       <h1>Aydınlatma metni</h1>
       <Notice kind="error">{err}</Notice>
       {c && <div className="consent-text">{c.text}</div>}
-    </div>
+    </>
   );
 }
