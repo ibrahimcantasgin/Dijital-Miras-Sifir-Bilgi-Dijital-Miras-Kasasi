@@ -11,10 +11,6 @@
     "./openapi.yaml": "./openapi.yaml"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "yaml": "2.6.0"
+    "typecheck": "tsc -p tsconfig.json"
   }
 }

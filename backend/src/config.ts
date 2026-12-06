@@ -1,4 +1,4 @@
-/** Ortam değişkenlerinden yapılandırma. Gizli değerler koda yazılmaz; .env.example'a bakın. */
+/** Ortam değişkenlerinden yapılandırma. Gizli değerler koda yazılmaz; backend/.env dosyasına bakın. */
 export interface Argon2ServerParams {
   iterations: number;
   memorySize: number;

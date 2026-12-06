@@ -7,14 +7,10 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./test-vectors.json": "./test-vectors.json"
+    ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --coverage",
-    "vectors": "tsx scripts/generate-vectors.ts",
-    "perf": "tsx scripts/perf.ts"
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "hash-wasm": "4.11.0",

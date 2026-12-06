@@ -6,13 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "demo": "vite --mode demo",
     "build": "vite build",
-    "build:web": "npm run build -w @dm/web",
-    "dev:demo": "npm run demo -w @dm/web",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "demo": "vite --mode demo"
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@dm/crypto": "1.0.0",

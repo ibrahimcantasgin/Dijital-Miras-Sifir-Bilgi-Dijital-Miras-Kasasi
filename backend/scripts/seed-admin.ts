@@ -1,8 +1,9 @@
 /**
  * Yönetici hesabı oluşturur (yönetici kaydı arayüzden yapılmaz).
- * Kullanım: ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run seed:admin -w @dm/api
+ * Kullanım: backend/.env içindeki ADMIN_EMAIL ve ADMIN_PASSWORD doldurulur, ardından kök klasörde: npm run seed:admin
  * Parola ortam değişkeninden okunur, hiçbir yere yazılmaz; tarayıcıyla aynı Argon2id türetmesi kullanılır.
  */
+import 'dotenv/config';
 import pg from 'pg';
 import { deriveForAccount } from '@dm/crypto';
 import { normalizeEmail, PASSWORD_MIN_LENGTH } from '@dm/shared';

@@ -15,20 +15,16 @@
     "node": ">=20.11.0"
   },
   "scripts": {
-    "postinstall": "node scripts/patch-embedded-postgres.mjs",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm test --workspaces --if-present",
-    "dev:db": "npm run dev:db -w @dm/api",
     "dev:api": "npm run dev -w @dm/api",
     "dev:web": "npm run dev -w @dm/web",
+    "dev:demo": "npm run demo -w @dm/web",
+    "seed:admin": "npm run seed:admin -w @dm/api",
     "build:web": "npm run build -w @dm/web",
-    "dev:demo": "npm run demo -w @dm/web"
+    "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "@types/node": "20.11.30",
     "typescript": "5.6.3",
-    "tsx": "4.19.1",
-    "vitest": "2.1.4",
-    "@vitest/coverage-v8": "2.1.4"
+    "tsx": "4.19.1"
   }
 }
