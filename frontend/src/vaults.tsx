@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { openText, sealText } from '@dm/crypto';
-import type { VaultDetail, VaultSummary } from '@dm/shared';
+import { K_MIN, type VaultDetail, type VaultSummary } from '@dm/shared';
 import { get, errorText } from './api';
 import { useSession } from './session';
 
@@ -130,7 +130,18 @@ export function missingForReady(v: Pick<VaultSummary, 'state' | 'assetCount' | '
   return m;
 }
 
-export function joinTr(items: string[]): string {
-  if (items.length <= 1) return items.join('');
-  return `${items.slice(0, -1).join(', ')} ve ${items[items.length - 1]}`;
+/** HAZIR olma koşulları ve sağlanıp sağlanmadıkları (sunucudaki readiness.ts ile aynı kural) */
+export function readinessChecklist(v: Pick<VaultSummary, 'assetCount' | 'activeHeirCount' | 'n' | 'deliveredShareCount'>): { ok: boolean; text: string; to: string; action: string }[] {
+  const n = v.n ?? 0;
+  return [
+    { ok: v.assetCount >= 1, text: 'En az 1 varlık', to: 'varlik-ekle', action: 'Varlık ekle' },
+    { ok: v.activeHeirCount >= 1, text: 'En az 1 yetkili mirasçı', to: '/mirascilar', action: 'Mirasçılara git' },
+    { ok: n >= K_MIN, text: `En az ${K_MIN} güvenilir kişi`, to: '/guvenilir-kisiler', action: 'Güvenilir kişilere git' },
+    {
+      ok: n >= K_MIN && v.deliveredShareCount >= n,
+      text: n ? `Bütün parçalar bizzat teslim edildi (${v.deliveredShareCount} / ${n})` : 'Bütün parçalar bizzat teslim edildi',
+      to: '/guvenilir-kisiler',
+      action: 'Teslimleri tamamla',
+    },
+  ];
 }

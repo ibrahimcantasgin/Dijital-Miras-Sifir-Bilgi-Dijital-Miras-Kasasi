@@ -8,6 +8,11 @@ export function formatDay(value: Date | string | number): string {
   return dayFmt.format(value instanceof Date ? value : new Date(value));
 }
 
+/** YYYY-AA-GG takvim gününü GG.AA.YYYY yazar (saat dilimi dönüşümü yok) */
+export function formatDateOnly(d: string): string {
+  return d.split('-').reverse().join('.');
+}
+
 /** Kalan tam gün (yukarı yuvarlanır; geçmişse 0) */
 export function daysUntil(target: Date | string, now: Date | string): number {
   const diff = new Date(target).getTime() - new Date(now).getTime();

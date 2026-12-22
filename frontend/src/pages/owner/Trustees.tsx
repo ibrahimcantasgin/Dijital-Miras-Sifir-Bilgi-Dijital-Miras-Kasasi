@@ -16,12 +16,12 @@ import {
   wrapKey,
   type Share,
 } from '@dm/crypto';
-import { isValidThreshold, K_MIN, N_MAX, normalizeEmail, type AssetDto, type VaultDetail } from '@dm/shared';
+import { isValidThreshold, isValidFullName, isValidPhone, K_MIN, N_MAX, normalizeEmail, normalizeFullName, type AssetDto, type VaultDetail } from '@dm/shared';
 import { get, post, put } from '../../api';
 import { maskEmail } from '../../format';
 import { withPossessive } from '../../tr';
 import { useSession } from '../../session';
-import { Badge, downloadBlob, Field, Loading, Notice, PageHeader, Progress, StateBadge, useConfirm, useTask } from '../../ui';
+import { Badge, Check, downloadBlob, Field, Loading, Notice, PageHeader, Progress, StateBadge, useConfirm, useTask } from '../../ui';
 import { LOCKED, lockedMessage, openName, useCurrentVault, useVault, VaultSwitcher } from '../../vaults';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,6 +29,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 interface Person {
   name: string;
   email: string;
+  phone: string;
 }
 
 /** Bellekteki kartlar: indeks → parça değeri */
@@ -38,18 +39,21 @@ type Cards = { vaultId: string; version: number; shares: Share[] } | null;
 function AddPersonForm({ people, onAdd, onCancel }: { people: Person[]; onAdd(p: Person): void; onCancel(): void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [touched, setTouched] = useState(false);
   const dup = people.some((p) => normalizeEmail(p.email) === normalizeEmail(email));
   const errs = {
-    name: !name.trim() ? 'Ad boş olamaz.' : null,
+    name: !isValidFullName(normalizeFullName(name)) ? 'Ad soyadı harflerle yaz (ör. Ahmet Kara).' : null,
+    phone: phone.trim() && !isValidPhone(phone.trim()) ? 'Geçerli bir telefon numarası gir (ör. +90 555 000 00 00).' : null,
     email: !EMAIL_RE.test(email) ? 'Geçerli bir e-posta adresi gir.' : dup ? 'Bu e-posta listede zaten var; her kişinin farklı adresi olmalı.' : null,
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (errs.name || errs.email) return;
-    onAdd({ name: name.trim(), email: email.trim() });
+    if (errs.name || errs.email || errs.phone) return;
+    onAdd({ name: normalizeFullName(name), email: email.trim(), phone: phone.trim() });
     setName('');
+    setPhone('');
     setEmail('');
     setTouched(false);
   };
@@ -58,6 +62,7 @@ function AddPersonForm({ people, onAdd, onCancel }: { people: Person[]; onAdd(p:
       <div className="form-grid">
         <Field label="Ad soyad" required value={name} onChange={(e) => setName(e.target.value)} error={touched ? errs.name : null} autoFocus autoComplete="off" />
         <Field label="E-posta" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={touched ? errs.email : null} autoComplete="off" />
+        <Field label="Telefon (isteğe bağlı)" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={touched ? errs.phone : null} autoComplete="off" />
       </div>
       <div className="actions">
         <button type="submit">Listeye ekle</button>
@@ -79,6 +84,8 @@ export function TrusteesPage() {
   const [adding, setAdding] = useState(false);
   const [cards, setCards] = useState<Cards>(null);
   const [editing, setEditing] = useState(false);
+  /** "Bizzat teslim ettim" kutuları: parça indeksi → işaretli */
+  const [handed, setHanded] = useState<Record<number, boolean>>({});
   const task = useTask();
   const { ask, dialog } = useConfirm();
 
@@ -96,6 +103,7 @@ export function TrusteesPage() {
     setPeople([]);
     setEditing(false);
     setAdding(false);
+    setHanded({});
     setK(2);
   }, [currentId]);
 
@@ -162,6 +170,8 @@ export function TrusteesPage() {
         : !isValidThreshold(k, n)
           ? `K en az ${K_MIN}, N en fazla ${N_MAX} olmalıdır.`
           : null;
+  // Eski kayıttaki ad yeni kurala uymuyorsa parçalar gönderilmeden önce uyarılır
+  const badName = drafting ? people.find((p) => !isValidFullName(normalizeFullName(p.name))) : undefined;
 
   const trusteeInputs = async (shares: Share[], key: CryptoKey) =>
     Promise.all(
@@ -169,6 +179,8 @@ export function TrusteesPage() {
         index: s.index,
         email: normalizeEmail(people[i].email),
         nameEnc: await sealText(people[i].name.trim(), key),
+        fullName: normalizeFullName(people[i].name),
+        phone: people[i].phone || null,
         commitment: await commitShare(s),
       })),
     );
@@ -219,7 +231,7 @@ export function TrusteesPage() {
     });
 
   const submit = () => {
-    if (kErr || needPeople) return;
+    if (kErr || needPeople || badName) return;
     ask({
       title: hasShares ? 'Parçaları yeniden oluştur' : 'Parçaları oluştur',
       body: hasShares ? (
@@ -246,12 +258,13 @@ export function TrusteesPage() {
 
   const markDelivered = (index: number) =>
     task.run(async () => {
-      await post(`/vaults/${vault.id}/shares/${index}/delivered`);
+      await post(`/vaults/${vault.id}/shares/${index}/delivered`, { handedOver: true });
+      setHanded({});
       await reload();
     });
 
   const startEdit = () => {
-    setPeople(current.map((s) => ({ name: names[s.index] ?? '', email: s.trusteeEmail })));
+    setPeople(current.map((s) => ({ name: s.trusteeFullName ?? names[s.index] ?? '', email: s.trusteeEmail, phone: s.trusteePhone ?? '' })));
     setK(vault.k ?? 2);
     setEditing(true);
   };
@@ -269,7 +282,7 @@ export function TrusteesPage() {
       <Notice kind="error">{task.error}</Notice>
       {undelivered && (
         <Notice kind="warning" title="Kartları şimdi indir">
-          Kartlar yalnız bu sayfanın belleğinde. Her kartı indirip kişisine ilet ve “Teslim edildi” olarak işaretle. Sayfayı kapatırsan kartlar silinir ve
+          Kartlar yalnız bu sayfanın belleğinde. Her kartı indirip kişisine bizzat teslim et, sonra teslim kutusunu işaretleyip “Teslim edildi”ye bas. Sayfayı kapatırsan kartlar silinir ve
           parçaları yeniden oluşturman gerekir.
         </Notice>
       )}
@@ -282,6 +295,7 @@ export function TrusteesPage() {
       <div className="two-col">
         <section className="card" aria-labelledby="kisiler">
           <h2 id="kisiler">Kişiler (N = {n})</h2>
+          <p className="card-sub">Bu bilgiler kasa açıldığında mirasçılarına iletilir: ad soyad, e-posta ve varsa telefon.</p>
           {drafting ? (
             <>
               {people.length === 0 && !adding && <p className="muted">Henüz kişi yok. Sağdaki “+ Kişi Ekle” ile en az {K_MIN} güvenilir kişi ekle.</p>}
@@ -290,7 +304,10 @@ export function TrusteesPage() {
                   <li className="list-row" key={`${p.email}-${i}`}>
                     <div className="main">
                       <div className="title">{p.name}</div>
-                      <div className="sub">{maskEmail(p.email)}</div>
+                      <div className="sub">
+                        {maskEmail(p.email)}
+                        {p.phone && ` · ${p.phone}`}
+                      </div>
                     </div>
                     <div className="side">
                       <button type="button" className="link danger-link" onClick={() => setPeople(people.filter((_, j) => j !== i))} disabled={!!task.busy}>
@@ -316,29 +333,35 @@ export function TrusteesPage() {
               {current.map((s) => {
                 const card = myCards?.version === s.keyVersion ? myCards.shares.find((x) => x.index === s.index) : undefined;
                 return (
-                  <li className="list-row" key={s.index}>
+                  <li key={s.index}>
+                  <div className="list-row">
                     <div className="main">
-                      <div className="title">{names[s.index] ?? '…'}</div>
+                      <div className="title">{s.trusteeFullName ?? names[s.index] ?? '…'}</div>
                       <div className="sub">
-                        {maskEmail(s.trusteeEmail)} · Parça {s.index}
+                        {maskEmail(s.trusteeEmail)}
+                        {s.trusteePhone && ` · ${s.trusteePhone}`} · Parça {s.index}
                       </div>
                     </div>
                     <div className="side">
                       {s.state === 'DAGITILDI' ? (
                         <Badge tone="ok">Teslim edildi</Badge>
                       ) : card ? (
-                        <>
-                          <button type="button" className="link" onClick={() => download(card)}>
-                            Kartı indir
-                          </button>
-                          <button type="button" className="link" onClick={() => void markDelivered(s.index)} disabled={!!task.busy}>
-                            Teslim edildi
-                          </button>
-                        </>
+                        <button type="button" className="link" onClick={() => download(card)}>
+                          Kartı indir
+                        </button>
                       ) : (
                         <StateBadge state={s.state} />
                       )}
                     </div>
+                  </div>
+                  {card && s.state === 'DAGITIM_BEKLIYOR' && !locked && (
+                    <div className="list-detail handover">
+                      <Check label="Parçayı bu kişiye bizzat teslim ettim" checked={!!handed[s.index]} onChange={(v) => setHanded({ ...handed, [s.index]: v })} disabled={!!task.busy} />
+                      <button type="button" className="secondary" onClick={() => void markDelivered(s.index)} disabled={!!task.busy || !handed[s.index]}>
+                        Teslim edildi
+                      </button>
+                    </div>
+                  )}
                   </li>
                 );
               })}
@@ -383,8 +406,13 @@ export function TrusteesPage() {
                     : `${n} kişiden en az ${withPossessive(k)} olmadan kasa açılamaz.`}
               </p>
               {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
+              {badName && (
+                <p className="field-error" role="alert">
+                  ✕ “{badName.name || badName.email}” adı yalnız harf, boşluk, nokta, kesme işareti ve tire içerebilir. Kişiyi çıkarıp yeniden ekle.
+                </p>
+              )}
               <div className="stack">
-                <button type="button" className="block" onClick={submit} disabled={!!task.busy || !!kErr || needPeople}>
+                <button type="button" className="block" onClick={submit} disabled={!!task.busy || !!kErr || needPeople || !!badName}>
                   {hasShares ? 'Parçaları Yeniden Oluştur' : 'Parçaları Oluştur'}
                 </button>
                 <button type="button" className="secondary block" onClick={() => setAdding(true)} disabled={adding || people.length >= N_MAX || !!task.busy}>

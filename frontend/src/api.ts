@@ -60,6 +60,19 @@ export async function api<T>(method: Method, path: string, body?: unknown, heade
   throw new ApiError(res.status, code, err.mesaj ?? ERROR_MESSAGES[code as ErrorCode] ?? 'Beklenmeyen bir hata oluştu.', err.olayNo);
 }
 
+/** İkili yanıt indirir (yönetici: ölüm belgesi) */
+export async function getBlob(path: string): Promise<Blob> {
+  if (DEMO) return api<Blob>('GET', path);
+  const res = await fetch(`/api${path}`, { credentials: 'same-origin' }).catch(() => {
+    throw new ApiError(0, 'AG_HATASI', 'Sunucuya ulaşılamadı. İnternet bağlantınızı denetleyip yeniden deneyin.');
+  });
+  if (res.ok) return res.blob();
+  const err = (await res.json().catch(() => ({}))) as Partial<ErrorBody>;
+  if (res.status === 401 && err.kod === ErrorCode.OTURUM_GEREKLI) onUnauthorized?.();
+  const code = err.kod ?? ErrorCode.SUNUCU_HATASI;
+  throw new ApiError(res.status, code, err.mesaj ?? ERROR_MESSAGES[code], err.olayNo);
+}
+
 export const get = <T>(p: string) => api<T>('GET', p);
 export const post = <T>(p: string, b?: unknown, h?: Record<string, string>) => api<T>('POST', p, b ?? {}, h);
 export const put = <T>(p: string, b?: unknown) => api<T>('PUT', p, b ?? {});

@@ -74,6 +74,8 @@ export function LivenessPage() {
   const nameOf = (v: LivenessVaultStatus) => vaults?.find((x) => x.id === v.vaultId)?.name ?? `Kasa ${v.shortId}`;
   const open = st.vaults.filter((v) => v.process && v.process.state !== 'SAHIP_IPTAL').sort((a, b) => a.process!.endsAt.localeCompare(b.process!.endsAt));
   const focus = open[0];
+  const certs = st.vaults.filter((v) => v.certificate);
+  const byDocument = focus?.process?.trigger === 'OLUM_BELGESI';
   const anyTalep = st.vaults.some((v) => v.state === 'TALEBE_ACIK');
   const headState = anyTalep ? 'TALEBE_ACIK' : focus ? 'ONAY_SURECINDE' : st.vaults.length && st.vaults.every((v) => v.state === 'HAZIR') ? 'HAZIR' : null;
 
@@ -85,8 +87,38 @@ export function LivenessPage() {
         side={headState && <StateBadge state={headState} />}
       />
 
+      {certs.map((v) => (
+        <Notice kind="error" key={v.vaultId} title={v.certificate!.state === 'ONAYLANDI' ? 'Kasan ölüm belgesiyle açıldı' : 'Vefat ettiğine dair belge sunuldu'}>
+          <p style={{ margin: '0.3rem 0 0.9rem' }}>
+            {v.certificate!.state === 'ONAYLANDI'
+              ? `${nameOf(v)} için sunulan belge onaylandı ve kasa mirasçı talebine açıldı.`
+              : `${nameOf(v)} için ${formatDay(v.certificate!.createdAt)} tarihinde ölüm belgesi sunuldu ve inceleniyor. Onaylanırsa kasa 30 gün beklenmeden açılır.`}{' '}
+            Bu doğru değilse hemen yaşam kanıtı ver.
+          </p>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              const input = document.querySelector<HTMLInputElement>('#hayattayim-form input');
+              input?.scrollIntoView({ block: 'center' });
+              input?.focus();
+            }}
+          >
+            Hayattayım
+          </button>
+        </Notice>
+      ))}
+
       <section className="card" aria-labelledby="geri-sayim" style={{ paddingTop: '1.6rem' }}>
-        {focus ? (
+        {focus && byDocument ? (
+          <>
+            <h2 id="geri-sayim">Kasa talebe açık</h2>
+            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
+              {nameOf(focus)} ölüm belgesinin onaylanmasıyla {formatDay(focus.process!.startedAt)} tarihinde açıldı; bekleme süresi yoktur. Hayattaysan aşağıdan onay vererek
+              süreci ve tüm talepleri durdurabilirsin.
+            </p>
+          </>
+        ) : focus ? (
           <>
             <div className="big-count warn" id="geri-sayim">
               <strong>{daysUntil(focus.process!.endsAt, st.now)}</strong>
@@ -142,7 +174,7 @@ export function LivenessPage() {
           Hayattayım
         </h2>
         <div className="form-grid" style={{ alignItems: 'start', gap: '0 3.5rem' }}>
-          <form onSubmit={confirm} noValidate>
+          <form id="hayattayim-form" onSubmit={confirm} noValidate>
             <Notice kind="error" compact>
               {task.error}
             </Notice>
@@ -157,7 +189,7 @@ export function LivenessPage() {
             />
             {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
             <button type="submit" className="block" disabled={!!task.busy}>
-              {focus ? 'Süreci Durdur' : 'Hayattayım, Onayla'}
+              {focus || certs.length ? 'Hayattayım, Süreci Durdur' : 'Hayattayım, Onayla'}
             </button>
           </form>
           {done ? (
@@ -172,7 +204,7 @@ export function LivenessPage() {
           ) : (
             <div className="result-panel neutral" style={{ marginTop: '0.5rem' }}>
               <p className="muted">
-                Onay verdiğinde açık onay süreçleri durur, bekleyen mirasçı talepleri iptal edilir ve son tarih {st.intervalDays} gün ileri alınır.
+                Onay verdiğinde açık onay süreçleri durur; ölüm belgesi başvuruları ve mirasçı talepleri iptal edilir, sunulmuş parçalar silinir ve son tarih {st.intervalDays} gün ileri alınır.
               </p>
             </div>
           )}

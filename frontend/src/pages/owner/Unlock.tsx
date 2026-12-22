@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CONSENT_VERSION, type ConsentResponse, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
 import { DEMO, get, post, errorText } from '../../api';
+import { ProfileFields, useProfile } from '../../profile';
 import { useSession } from '../../session';
 import { Field, Notice, Progress, useTask } from '../../ui';
 
@@ -54,7 +55,10 @@ export function UnlockPage() {
 }
 
 export function ConsentRenew() {
-  const { setSession } = useSession();
+  const { me, setSession } = useSession();
+  const profile = useProfile();
+  const [touched, setTouched] = useState(false);
+  const needProfile = !!me?.profileRequired;
   const [c, setC] = useState<ConsentResponse | null>(null);
   const [ok, setOk] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -69,6 +73,12 @@ export function ConsentRenew() {
         {err}
       </Notice>
       {c && <div className="consent-text">{c.text}</div>}
+      {needProfile && (
+        <div style={{ marginTop: '1.4rem' }}>
+          <p>Hesabında ad soyad ve doğum tarihi eksik. Devam etmek için tamamla.</p>
+          <ProfileFields p={profile} touched={touched} />
+        </div>
+      )}
       <div className="check" style={{ marginTop: '1rem' }}>
         <input id="c2" type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         <label htmlFor="c2">
@@ -80,8 +90,10 @@ export function ConsentRenew() {
           type="button"
           disabled={!ok}
           onClick={async () => {
+            setTouched(true);
+            if (needProfile && !profile.valid) return;
             try {
-              await post('/account/consent', { version: c?.version ?? CONSENT_VERSION });
+              await post('/account/consent', { version: c?.version ?? CONSENT_VERSION, ...(needProfile ? profile.value : {}) });
               setSession(await get<MeResponse>('/auth/me'));
             } catch (e) {
               setErr(errorText(e));

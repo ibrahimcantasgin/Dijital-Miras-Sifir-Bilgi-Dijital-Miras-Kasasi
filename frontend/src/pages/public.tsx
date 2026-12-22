@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CONSENT_VERSION, PASSWORD_MIN_LENGTH, Role, normalizeEmail, type ConsentResponse, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
 import { DEMO, get, post, errorText } from '../api';
+import { ProfileFields, useProfile } from '../profile';
 import { useSession } from '../session';
 import { Field, LegalNotice, Notice, Progress, useTask } from '../ui';
 
@@ -72,6 +73,7 @@ export function RegisterPage() {
   const [password2, setPassword2] = useState('');
   const [consent, setConsent] = useState(false);
   const [touched, setTouched] = useState(false);
+  const profile = useProfile();
   const [done, setDone] = useState(false);
   const [resent, setResent] = useState<string | null>(null);
   const { busy, error, run } = useTask();
@@ -82,7 +84,7 @@ export function RegisterPage() {
     password2: password2 !== password ? 'Parolalar eşleşmiyor; aynı parolayı iki kez yaz.' : null,
     consent: !consent ? 'Devam etmek için aydınlatma metnini onayla.' : null,
   };
-  const valid = !Object.values(errs).some(Boolean);
+  const valid = profile.valid && !Object.values(errs).some(Boolean);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -92,7 +94,7 @@ export function RegisterPage() {
       step('Ana paroladan anahtar türetiliyor…', 40);
       const { authVerifier } = await deriveForAccount(email, password);
       step('Hesap oluşturuluyor…', 80);
-      await post('/auth/register', { email: normalizeEmail(email), authVerifier, consentVersion: CONSENT_VERSION, consent: true });
+      await post('/auth/register', { email: normalizeEmail(email), authVerifier, ...profile.value, consentVersion: CONSENT_VERSION, consent: true });
       setPassword('');
       setPassword2('');
       setDone(true);
@@ -133,6 +135,7 @@ export function RegisterPage() {
         {error}
       </Notice>
       <form onSubmit={submit} noValidate>
+        <ProfileFields p={profile} touched={touched} />
         <Field label="E-posta" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={touched ? errs.email : null} />
         <Field
           label="Ana parola"

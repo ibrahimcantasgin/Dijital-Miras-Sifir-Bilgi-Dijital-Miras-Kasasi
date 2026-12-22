@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Role } from '@dm/shared';
 import { useSession } from '../session';
-import { demoStartProcess, demoTrusteeCode, resetDemo } from './server';
+import { demoStartProcess, demoSubmitCertificate, demoTrusteeCodes, resetDemo } from './server';
 
 export const DEMO_REFRESH = 'dm-demo-refresh';
 
@@ -12,8 +12,9 @@ export default function DemoBar() {
   const nav = useNavigate();
   // Varsayılan olarak kapalı küçük bir etiket: sayfadaki düğmelerin önünü kapatmaz
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const code = me?.role === Role.PORTAL ? demoTrusteeCode() : null;
+  const [copied, setCopied] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const codes = me?.role === Role.PORTAL ? demoTrusteeCodes() : [];
 
   const refresh = (to: string) => {
     setOpen(false);
@@ -37,28 +38,38 @@ export default function DemoBar() {
               Onay sürecini başlat (15 gün kaldı)
             </button>
           )}
-          {code && (
-            <div>
-              <p style={{ marginBottom: '0.3rem' }}>
-                Güvenilir kişi olarak parça kodun (önce “Kasalarım”dan talep oluştur, sonra “Açık Talepler”de kullan):
-              </p>
-              <code className="demo-code">{code}</code>
+          {me?.role === Role.SAHIP && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => (demoSubmitCertificate() ? refresh('/yasam-kaniti') : setMsg('Önce kasayı HAZIR yap; incelenen bir başvuru varken yenisi açılamaz.'))}
+            >
+              Ölüm belgesi sunulmuş gibi göster
+            </button>
+          )}
+          {msg && <p role="status">{msg}</p>}
+          {me?.role === Role.YONETICI && <p>Başvuru görmek için önce portala girip HAZIR kasaya bir PDF sun, sonra “admin” ile giriş yap.</p>}
+          {me?.role === Role.PORTAL && codes.length > 0 && <p>Güvenilir kişi olarak parça kodların (önce “Kasalarım”dan talep oluştur, sonra “Açık Talepler”de kullan):</p>}
+          {codes.map((c) => (
+            <div key={c.code}>
+              <p className="small">{c.ownerEmail}</p>
+              <code className="demo-code">{c.code}</code>
               <button
                 type="button"
                 className="secondary"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(code);
-                  setCopied(true);
+                  await navigator.clipboard.writeText(c.code);
+                  setCopied(c.code);
                   setTimeout(() => {
-                    setCopied(false);
+                    setCopied(null);
                     setOpen(false);
                   }, 1200);
                 }}
               >
-                {copied ? 'Kopyalandı ✓' : 'Kodu kopyala'}
+                {copied === c.code ? 'Kopyalandı ✓' : 'Kodu kopyala'}
               </button>
             </div>
-          )}
+          ))}
           <button
             type="button"
             className="link danger-link"

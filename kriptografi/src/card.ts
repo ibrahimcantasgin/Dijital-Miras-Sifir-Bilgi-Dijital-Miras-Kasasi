@@ -43,7 +43,7 @@ export function encodeShareCard(card: ShareCard): string {
     encodeShareCode(card),
     '',
     'Bu kartı güvenli bir yerde saklayın ve kimseyle paylaşmayın.',
-    'Kart tek başına kasayı açmaz; mirasçı talep oluşturduğunda size e-posta gelir.',
+    'Kart tek başına kasayı açmaz; kasa açıldığında ve bir mirasçı talep oluşturduğunda size e-posta gelir.',
     'Kodu yalnızca Dijital Miras portalındaki "Parçayı Sun" ekranına girin.',
     '',
   ].join('\n');

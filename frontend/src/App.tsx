@@ -22,6 +22,7 @@ import { ClaimStatusPage } from './pages/portal/ClaimStatus';
 import { ClaimViewPage } from './pages/portal/ClaimView';
 import { TrusteeClaimsPage } from './pages/portal/Trustee';
 import { AuditPage } from './pages/admin/Audit';
+import { CertificateDecisionPage, CertificatesPage } from './pages/admin/Certificates';
 
 // Demo paneli yalnız `npm run dev:demo` ile yüklenir; üretim derlemesinde bu dal hiç yer almaz
 const DemoBar = DEMO ? lazy(() => import('./demo/DemoBar')) : null;
@@ -78,6 +79,11 @@ function HelpRoute() {
 const owner = (el: ReactNode) => <OwnerOnly>{el}</OwnerOnly>;
 const portal = (el: ReactNode) => (
   <RoleOnly role={Role.PORTAL} login="/portal">
+    {el}
+  </RoleOnly>
+);
+const admin = (el: ReactNode) => (
+  <RoleOnly role={Role.YONETICI} login="/giris">
     {el}
   </RoleOnly>
 );
@@ -140,14 +146,9 @@ export function App() {
           <Route path="/portal/talep/:id/icerik" element={portal(<ClaimViewPage />)} />
           <Route path="/portal/acik-talepler" element={portal(<TrusteeClaimsPage />)} />
           <Route path="/portal/yardim" element={<HelpRoute />} />
-          <Route
-            path="/denetim"
-            element={
-              <RoleOnly role={Role.YONETICI} login="/giris">
-                <AuditPage />
-              </RoleOnly>
-            }
-          />
+          <Route path="/denetim" element={admin(<AuditPage />)} />
+          <Route path="/belge-basvurulari" element={admin(<CertificatesPage />)} />
+          <Route path="/belge-basvurulari/:id" element={admin(<CertificateDecisionPage />)} />
           <Route
             path="*"
             element={auth(

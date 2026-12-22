@@ -13,6 +13,44 @@ import { LOCKED, lockedMessage, openName, useCurrentVault, useVault, VaultSwitch
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Satır içi düzenleme: ad, yakınlık ve e-posta. Kaydetmeden önce onay penceresi açılır. */
+function EditHeirForm({ h, label, busy, emailTaken, onSave, onCancel }: { h: HeirDto; label: HeirLabel; busy: boolean; emailTaken: boolean; onSave(l: HeirLabel, email: string): void; onCancel(): void }) {
+  const [name, setName] = useState(label.name);
+  const [email, setEmail] = useState(h.email);
+  const [relation, setRelation] = useState(label.relation ?? RELATIONS[RELATIONS.length - 1]);
+  const [touched, setTouched] = useState(false);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    if (name.trim() && EMAIL_RE.test(email)) onSave({ name, relation }, normalizeEmail(email));
+  };
+  return (
+    <form className="list-detail" onSubmit={submit} noValidate aria-label={`${label.name} kaydını düzenle`}>
+      <div className="inline-form">
+        <Field label="Ad soyad" required value={name} onChange={(e) => setName(e.target.value)} error={touched && !name.trim() ? 'Ad soyad boş olamaz.' : null} autoComplete="off" autoFocus />
+        <Field
+          label="E-posta"
+          type="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          error={touched && !EMAIL_RE.test(email) ? 'Geçerli bir e-posta adresi gir.' : emailTaken ? 'Bu e-posta zaten kayıtlı.' : null}
+          autoComplete="off"
+        />
+        <Select label="Yakınlık" value={relation} onChange={(e) => setRelation(e.target.value)} options={RELATIONS.map((r) => ({ value: r, label: r }))} />
+      </div>
+      <div className="actions">
+        <button type="submit" disabled={busy}>
+          Kaydet
+        </button>
+        <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
+          Vazgeç
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function HeirsPage() {
   const { vaults, error: listError, currentId } = useCurrentVault();
   const { vault, reload, error } = useVault(currentId);
@@ -23,6 +61,8 @@ export function HeirsPage() {
   const [touched, setTouched] = useState(false);
   const [emailErr, setEmailErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editTaken, setEditTaken] = useState(false);
   const task = useTask();
   const { ask, dialog } = useConfirm();
 
@@ -131,6 +171,66 @@ export function HeirsPage() {
     });
   };
 
+  const saveEdit = (h: HeirDto, l: HeirLabel, newEmail: string) => {
+    setEditTaken(false);
+    ask({
+      title: 'Mirasçıyı düzenle',
+      body: (
+        <>
+          <p>
+            <strong>{l.name.trim()}</strong> ({newEmail}) olarak kaydedilecek.
+          </p>
+          {newEmail !== h.email && (
+            <p>
+              E-posta değişiyor: eski adres bu kasaya artık giremez, yeni adrese bilgilendirme gider. {h.grant === 'AKTIF' && 'Kasa erişim yetkisi yeni adres için geçerli olur. '}
+              Varsa incelenen ölüm belgesi başvurusu iptal edilir.
+            </p>
+          )}
+        </>
+      ),
+      confirmText: 'Kaydet',
+      action: () =>
+        void task.run(async () => {
+          setDone(null);
+          try {
+            await put(`/vaults/${vault.id}/heirs/${h.id}`, { email: newEmail, nameEnc: await sealText(encodeHeirLabel(l), vault.key) });
+          } catch (err) {
+            if (err instanceof ApiError && err.code === ErrorCode.MIRASCI_MEVCUT) return setEditTaken(true);
+            throw err;
+          }
+          setEditing(null);
+          setDone(`${l.name.trim()} güncellendi.`);
+          await reload();
+        }),
+    });
+  };
+
+  const remove = (h: HeirDto) => {
+    const who = labels[h.id]?.name ?? h.email;
+    const last = h.grant === 'AKTIF' && vault.activeHeirCount === 1;
+    ask({
+      title: 'Mirasçıyı sil',
+      body: (
+        <>
+          <p>
+            <strong>{who}</strong> ({h.email}) bu kasadan silinecek ve portalda bu kasayı artık göremeyecek. Varsa incelenen ölüm belgesi başvurusu iptal edilir.
+          </p>
+          {last && vault.state === 'HAZIR' && <p>Bu, kasanın son yetkili mirasçısı; silersen kasa TASLAK durumuna döner.</p>}
+        </>
+      ),
+      confirmText: 'Mirasçıyı sil',
+      danger: true,
+      action: () =>
+        void task.run(async () => {
+          setDone(null);
+          await del(`/vaults/${vault.id}/heirs/${h.id}`);
+          setEditing(null);
+          setDone(`${who} silindi.`);
+          await reload();
+        }),
+    });
+  };
+
   const heirs = sortTr(vault.heirs, (h) => labels[h.id]?.name ?? h.email);
 
   return (
@@ -187,7 +287,8 @@ export function HeirsPage() {
               const l = labels[h.id];
               const active = h.grant === 'AKTIF';
               return (
-                <li className="list-row" key={h.id}>
+                <li key={h.id}>
+                <div className="list-row">
                   <div className="main">
                     <div className="title">{l?.name ?? '…'}</div>
                     <div className="sub">
@@ -207,7 +308,30 @@ export function HeirsPage() {
                           Yetki ver
                         </button>
                       ))}
+                    {!locked && l && (
+                      <>
+                        <button
+                          type="button"
+                          className="link"
+                          aria-expanded={editing === h.id}
+                          onClick={() => {
+                            setEditTaken(false);
+                            setEditing(editing === h.id ? null : h.id);
+                          }}
+                          disabled={!!task.busy}
+                        >
+                          Düzenle
+                        </button>
+                        <button type="button" className="link danger-link" onClick={() => remove(h)} disabled={!!task.busy}>
+                          Sil
+                        </button>
+                      </>
+                    )}
                   </div>
+                </div>
+                {editing === h.id && l && !locked && (
+                  <EditHeirForm h={h} label={l} busy={!!task.busy} emailTaken={editTaken} onSave={(x, e) => saveEdit(h, x, e)} onCancel={() => setEditing(null)} />
+                )}
                 </li>
               );
             })}

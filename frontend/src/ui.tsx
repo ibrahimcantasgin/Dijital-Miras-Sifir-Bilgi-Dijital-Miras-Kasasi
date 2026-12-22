@@ -154,7 +154,11 @@ const STATE_TONES: Record<string, Tone> = {
   TALEBE_ACIK: 'danger',
   SURUYOR: 'warn',
   SURE_DOLDU: 'danger',
+  BELGEYLE_ACILDI: 'danger',
   SAHIP_IPTAL: 'neutral',
+  INCELEMEDE: 'warn',
+  ONAYLANDI: 'ok',
+  REDDEDILDI: 'danger',
   YOK: 'neutral',
   AKTIF: 'ok',
   GERI_ALINDI: 'neutral',
@@ -305,6 +309,24 @@ export function useConfirm() {
     </ConfirmDialog>
   ) : null;
   return { ask: setPending, dialog };
+}
+
+/** Etiketli onay kutusu; hata metni altında gösterilir */
+export function Check({ label, checked, onChange, error, disabled }: { label: ReactNode; checked: boolean; onChange(v: boolean): void; error?: string | null; disabled?: boolean }) {
+  const id = useId();
+  return (
+    <>
+      <div className={`check${error ? ' field--error' : ''}`}>
+        <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} aria-invalid={!!error} aria-describedby={error ? `${id}-e` : undefined} />
+        <label htmlFor={id}>{label}</label>
+      </div>
+      {error && (
+        <p className="field-error" role="alert" id={`${id}-e`} style={{ marginTop: '-0.5rem' }}>
+          ✕ {error}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function LegalNotice() {

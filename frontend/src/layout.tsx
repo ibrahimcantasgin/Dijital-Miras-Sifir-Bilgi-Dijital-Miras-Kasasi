@@ -13,6 +13,7 @@ import {
   IconKey,
   IconList,
   IconLogout,
+  IconShield,
   IconTarget,
   IconVault,
 } from './icons';
@@ -34,7 +35,11 @@ export function menuFor(role: Role | undefined, isHeir: boolean, isTrustee: bool
       { to: '/yasam-kaniti', label: 'Yaşam Kanıtı', icon: IconHeart },
       { to: '/guvenlik', label: 'Güvenlik', icon: IconKey },
     ];
-  if (role === Role.YONETICI) return [{ to: '/denetim', label: 'Denetim Günlüğü', icon: IconList }];
+  if (role === Role.YONETICI)
+    return [
+      { to: '/belge-basvurulari', label: 'Belge Başvuruları', icon: IconShield },
+      { to: '/denetim', label: 'Denetim Günlüğü', icon: IconList },
+    ];
   if (role === Role.PORTAL) {
     const items: Item[] = [];
     if (isHeir)
@@ -135,7 +140,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 const POINTS = [
   'Varlıkların tarayıcında AES-256-GCM ile şifrelenir; ana parolan sunucuya gitmez.',
   'Kasa anahtarı güvenilir kişilere bölünür; tek başına hiç kimse kasayı açamaz.',
-  'Yaşam kanıtı vermediğinde kasa, yetkili mirasçının talebine kademeli olarak açılır.',
+  'Kasa, 30 günlük onay süreci yanıtsız dolunca veya ölüm belgesi doğrulanınca yetkili mirasçının talebine açılır.',
 ];
 
 /** Giriş, kayıt ve portal girişi: solda tanıtım paneli, sağda form */

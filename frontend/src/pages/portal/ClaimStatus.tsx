@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { ClaimDto } from '@dm/shared';
 import { get, errorText } from '../../api';
 import { Badge, LegalNotice, Loading, Notice, PageHeader, StateBadge } from '../../ui';
-import { usePortal } from './Heir';
+import { TrusteeContacts, usePortal } from './Heir';
 
 export function ClaimStatusPage() {
   const { id } = useParams<{ id: string }>();
@@ -32,7 +32,8 @@ export function ClaimStatusPage() {
   if (err) return <Notice kind="error">{err}</Notice>;
   if (!claim) return <Loading />;
 
-  const owner = data?.heir.find((v) => v.vaultId === claim.vaultId)?.ownerEmail;
+  const vault = data?.heir.find((v) => v.vaultId === claim.vaultId);
+  const owner = vault?.ownerEmail;
   const count = Math.min(claim.count, claim.k);
   const remaining = Math.max(0, claim.k - claim.count);
   const ready = claim.state === 'ERISIME_HAZIR';
@@ -116,6 +117,8 @@ export function ClaimStatusPage() {
           )}
         </ul>
       </section>
+
+      {vault && claim.state === 'PARCA_BEKLIYOR' && <TrusteeContacts v={vault} />}
 
       <div className="actions" style={{ marginTop: '-0.4rem' }}>
         <button type="button" disabled={!ready} onClick={() => nav(`/portal/talep/${claim.id}/icerik`)}>

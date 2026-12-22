@@ -3,6 +3,7 @@
  *
  * - Her e-posta/parola ile giriş kabul edilir ("admin" veya "yonetici" ile başlayan e-posta yönetici olur).
  * - Portalda her 6 haneli kod kabul edilir; kullanıcı hem mirasçı hem güvenilir kişidir.
+ * - Portaldaki ilk kasa talebe açıktır; ikincisi HAZIR'dır ve ölüm belgesi başvurusu yönetici onayıyla açılır.
  * - Şifreleme gerçektir: örnek veriler tarayıcıda @dm/crypto ile şifrelenir, talep/parça/çözme akışı uçtan uca çalışır.
  * - Veriler yalnız bu sekmenin sessionStorage'ında tutulur; "Demo verilerini sıfırla" ile silinir.
  */
@@ -25,10 +26,14 @@ import {
   normalizeEmail,
   Role,
   vaultShortId,
+  type AdminCertificateDetail,
+  type AdminCertificateItem,
   type AssetDto,
   type AuditItem,
   type ClaimDto,
   type HeirDto,
+  type PortalOverview,
+  type TrusteeContact,
   type LivenessStatus,
   type MeResponse,
   type ProcessDto,
@@ -40,8 +45,7 @@ import { ApiError } from '../api';
 import { encodeHeirLabel } from '../format';
 
 const DAY = 24 * 3600 * 1000;
-const KEY = 'dm-demo-v1';
-const PORTAL_OWNER = 'mehmet.y@ornek.com';
+const KEY = 'dm-demo-v2';
 const TRUSTEE_INDEX = 3;
 
 interface DVault {
@@ -58,6 +62,19 @@ interface DVault {
   shares: ShareDto[];
   process: ProcessDto | null;
   assets: AssetDto[];
+}
+
+interface DCert {
+  id: string;
+  vaultId: string;
+  heirEmail: string;
+  state: AdminCertificateItem['state'];
+  barcode: string;
+  deathDate: string;
+  docSha256: string;
+  rejectReason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
 }
 
 interface DClaim {
@@ -77,18 +94,21 @@ interface Store {
   intervalDays: number;
   lastProofAt: string;
   vaults: DVault[];
-  /** Portal kasası (mirası olunan kasa) ve parça değerleri: yalnız demo otomatik parça sunumu için */
-  portal: { vault: DVault; shares: Record<number, string>; other: { id: string; ownerEmail: string; state: VaultDetail['state'] } } | null;
+  /** Portal kasaları (mirası olunan) ve parça değerleri: yalnız demo otomatik parça sunumu için */
+  portal: { vault: DVault; shares: Record<number, string> }[];
+  certs: DCert[];
   claims: DClaim[];
   audit: AuditItem[];
   auditSeq: number;
 }
 
 function fresh(): Store {
-  return { me: null, intervalDays: 90, lastProofAt: new Date().toISOString(), vaults: [], portal: null, claims: [], audit: [], auditSeq: 1 };
+  return { me: null, intervalDays: 90, lastProofAt: new Date().toISOString(), vaults: [], portal: [], certs: [], claims: [], audit: [], auditSeq: 1 };
 }
 
 let store: Store = load();
+/** Sunulan PDF'ler yalnız bellekte tutulur (sekme depolama kotasını doldurmasın) */
+const documents = new Map<string, string>();
 
 function load(): Store {
   try {
@@ -109,6 +129,7 @@ function save() {
 
 export function resetDemo() {
   store = fresh();
+  documents.clear();
   save();
 }
 
@@ -187,43 +208,65 @@ export async function ensureOwnerSeed(kek: CryptoKey, email: string) {
   save();
 }
 
-/** Portal girişinde: mirası olunan örnek kasa (TALEBE AÇIK, K=3/N=5), kullanıcı mirasçı ve 3. parçanın sahibi */
+const TRUSTEE_NAMES = ['Ahmet Kara', 'Zeynep Demir', 'Deniz Aydın', 'Burak Şahin', 'Elif Çelik'];
+
+/** Portal girişinde: mirası olunan iki örnek kasa (K=3/N=5); kullanıcı mirasçı ve 3. parçanın sahibi */
 async function ensurePortalSeed() {
-  if (store.portal) return;
-  const key = await generateVaultKey();
-  const shares = await splitKey(key, 3, 5);
-  const id = uuid();
-  const base = now().getTime() - 120 * DAY;
-  const vault: DVault = {
-    id,
-    ownerEmail: PORTAL_OWNER,
-    nameEnc: await sealText('Mehmet Yılmaz · Aile Kasası', key),
-    wrappedKey: '',
-    state: 'TALEBE_ACIK',
-    keyVersion: 1,
-    k: 3,
-    n: 5,
-    createdAt: iso(new Date(base)),
-    heirs: [],
-    shares: await Promise.all(
-      shares.map(async (s) => ({ index: s.index, keyVersion: 1, state: 'DAGITILDI' as const, trusteeEmail: `kisi${s.index}@ornek.com`, trusteeNameEnc: '', commitment: await commitShare(s) })),
-    ),
-    process: null,
-    assets: await encryptedAssets(key, base),
+  if (store.portal.length) return;
+  const make = async (ownerEmail: string, name: string, state: VaultDetail['state']) => {
+    const key = await generateVaultKey();
+    const shares = await splitKey(key, 3, 5);
+    const base = now().getTime() - 120 * DAY;
+    const vault: DVault = {
+      id: uuid(),
+      ownerEmail,
+      nameEnc: await sealText(name, key),
+      wrappedKey: '',
+      state,
+      keyVersion: 1,
+      k: 3,
+      n: 5,
+      createdAt: iso(new Date(base)),
+      heirs: [],
+      shares: await Promise.all(
+        shares.map(async (s) => ({
+          index: s.index,
+          keyVersion: 1,
+          state: 'DAGITILDI' as const,
+          trusteeEmail: `kisi${s.index}@ornek.com`,
+          trusteeNameEnc: '',
+          trusteeFullName: TRUSTEE_NAMES[s.index - 1],
+          trusteePhone: s.index === 2 ? '+90 555 000 00 02' : null,
+          commitment: await commitShare(s),
+        })),
+      ),
+      process: null,
+      assets: await encryptedAssets(key, base),
+    };
+    store.portal.push({ vault, shares: Object.fromEntries(shares.map((s) => [s.index, s.value])) });
   };
-  store.portal = {
-    vault,
-    shares: Object.fromEntries(shares.map((s) => [s.index, s.value])),
-    other: { id: uuid(), ownerEmail: 'hasan.er@ornek.com', state: 'HAZIR' },
-  };
+  await make('mehmet.y@ornek.com', 'Mehmet Yılmaz · Aile Kasası', 'TALEBE_ACIK');
+  await make('hasan.er@ornek.com', 'Hasan Er · Kasam', 'HAZIR');
   save();
 }
 
-/** Demo panelinde gösterilen, bu kullanıcıya ait parça kodu */
-export function demoTrusteeCode(): string | null {
-  const p = store.portal;
-  if (!p) return null;
-  return encodeShareCode({ vaultShortId: vaultShortId(p.vault.id), version: 1, index: TRUSTEE_INDEX, share: p.shares[TRUSTEE_INDEX] });
+/** Demo panelinde gösterilen, bu kullanıcıya ait parça kodları (yalnız açık kasalar) */
+export function demoTrusteeCodes(): { ownerEmail: string; code: string }[] {
+  return store.portal
+    .filter((p) => p.vault.state === 'TALEBE_ACIK')
+    .map((p) => ({
+      ownerEmail: p.vault.ownerEmail,
+      code: encodeShareCode({ vaultShortId: vaultShortId(p.vault.id), version: 1, index: TRUSTEE_INDEX, share: p.shares[TRUSTEE_INDEX] }),
+    }));
+}
+
+/** Sahibin ilk uygun kasası için incelenen bir ölüm belgesi başvurusu oluşturur (Yaşam Kanıtı uyarısı) */
+export function demoSubmitCertificate(): boolean {
+  const v = ownerVaults().find((x) => (x.state === 'HAZIR' || x.state === 'ONAY_SURECINDE') && !pendingCert(x.id));
+  if (!v) return false;
+  addCert(v, v.heirs[0]?.email ?? 'ayse.y@ornek.com', 'ORNEK-DEMO-1', iso(now()).slice(0, 10), '0'.repeat(64));
+  save();
+  return true;
 }
 
 export function demoRole(): MeResponse['role'] | null {
@@ -234,7 +277,7 @@ export function demoRole(): MeResponse['role'] | null {
 export function demoStartProcess() {
   const t = now().getTime();
   for (const v of ownerVaults()) {
-    v.process = { id: uuid(), state: 'SURUYOR', startedAt: iso(new Date(t - 15 * DAY)), endsAt: iso(new Date(t + 15 * DAY)), stagesSent: [0, 7, 14] };
+    v.process = { id: uuid(), trigger: 'DOGAL_DONGU', state: 'SURUYOR', startedAt: iso(new Date(t - 15 * DAY)), endsAt: iso(new Date(t + 15 * DAY)), stagesSent: [0, 7, 14] };
     v.state = 'ONAY_SURECINDE';
     log('SUREC_BASLAMA', v.id, 'BASARILI', null, 'SISTEM');
   }
@@ -263,6 +306,58 @@ function refreshReadiness(v: DVault) {
   const ready = v.assets.length > 0 && v.heirs.some((h) => h.grant === 'AKTIF') && cur.length > 0 && cur.every((s) => s.state === 'DAGITILDI');
   v.state = ready ? 'HAZIR' : 'TASLAK';
 }
+const pendingCert = (vaultId: string) => store.certs.find((c) => c.vaultId === vaultId && c.state === 'INCELEMEDE');
+function addCert(v: DVault, heirEmail: string, barcode: string, deathDate: string, docSha256: string): DCert {
+  const c: DCert = { id: uuid(), vaultId: v.id, heirEmail, state: 'INCELEMEDE', barcode, deathDate, docSha256, rejectReason: null, createdAt: iso(now()), decidedAt: null };
+  store.certs.push(c);
+  log('BELGE_BASVURUSU', v.id, 'BASARILI', null, 'PORTAL');
+  return c;
+}
+/** Yaşam kanıtı, yetki geri alma, silme ve e-posta değişikliği incelenen (yaşam kanıtında onaylanmış) başvuruyu düşürür */
+function cancelCerts(vaultId: string, heirEmail?: string, approvedToo = false) {
+  for (const c of store.certs) {
+    if (c.vaultId !== vaultId || (heirEmail && c.heirEmail !== heirEmail)) continue;
+    if (c.state === 'INCELEMEDE' || (approvedToo && c.state === 'ONAYLANDI')) {
+      c.state = 'IPTAL';
+      log('BELGE_IPTAL', vaultId);
+    }
+  }
+}
+const allVaults = () => [...store.vaults, ...store.portal.map((p) => p.vault)];
+const vaultById = (id: string) => allVaults().find((v) => v.id === id) ?? fail(404, ErrorCode.BULUNAMADI);
+function certItem(c: DCert): AdminCertificateItem {
+  return { id: c.id, vaultShortId: vaultShortId(c.vaultId), ownerEmail: vaultById(c.vaultId).ownerEmail, state: c.state, createdAt: c.createdAt, decidedAt: c.decidedAt };
+}
+function certDetail(c: DCert): AdminCertificateDetail {
+  return {
+    ...certItem(c),
+    vaultState: vaultById(c.vaultId).state,
+    ownerFullName: 'Örnek Sahip',
+    ownerBirthDate: '1950-03-04',
+    heirEmail: c.heirEmail,
+    barcode: c.barcode,
+    deathDate: c.deathDate,
+    docSha256: c.docSha256,
+    documentAvailable: documents.has(c.id),
+    rejectReason: c.rejectReason,
+  };
+}
+const contacts = (v: DVault): TrusteeContact[] =>
+  currentShares(v).map((s) => ({ fullName: s.trusteeFullName, email: s.trusteeEmail, phone: s.trusteePhone }));
+
+type TrusteeInput = { index: number; email: string; fullName: string; phone?: string | null; nameEnc: string; commitment: string };
+const toShares = (trustees: TrusteeInput[], keyVersion: number): ShareDto[] =>
+  trustees.map((t) => ({
+    index: t.index,
+    keyVersion,
+    state: 'DAGITIM_BEKLIYOR',
+    trusteeEmail: t.email,
+    trusteeNameEnc: t.nameEnc,
+    trusteeFullName: t.fullName,
+    trusteePhone: t.phone ?? null,
+    commitment: t.commitment,
+  }));
+
 function unlocked(v: DVault) {
   if (v.state === 'ONAY_SURECINDE' || v.state === 'TALEBE_ACIK') fail(409, ErrorCode.KASA_KILITLI);
 }
@@ -285,6 +380,10 @@ function summary(v: DVault): VaultSummary {
 }
 const detail = (v: DVault): VaultDetail => ({ ...summary(v), heirs: v.heirs, shares: v.shares, process: v.process });
 
+function liveCert(vaultId: string) {
+  const c = store.certs.filter((x) => x.vaultId === vaultId && (x.state === 'INCELEMEDE' || x.state === 'ONAYLANDI')).at(-1);
+  return c ? { id: c.id, state: c.state, createdAt: c.createdAt } : null;
+}
 function liveness(): LivenessStatus {
   const deadline = new Date(new Date(store.lastProofAt).getTime() + store.intervalDays * DAY);
   return {
@@ -292,12 +391,12 @@ function liveness(): LivenessStatus {
     lastProofAt: store.lastProofAt,
     deadline: iso(deadline),
     now: iso(now()),
-    vaults: ownerVaults().map((v) => ({ vaultId: v.id, shortId: vaultShortId(v.id), state: v.state, process: v.process })),
+    vaults: ownerVaults().map((v) => ({ vaultId: v.id, shortId: vaultShortId(v.id), state: v.state, process: v.process, certificate: liveCert(v.id) })),
   };
 }
 
 function claimDto(c: DClaim): ClaimDto {
-  const v = store.portal!.vault;
+  const v = vaultById(c.vaultId);
   return { id: c.id, vaultId: c.vaultId, shortId: vaultShortId(v.id), state: c.state, count: c.submissions.length, k: v.k!, keyVersion: c.keyVersion, createdAt: c.createdAt };
 }
 function myClaim(id: string): DClaim {
@@ -307,7 +406,7 @@ function myClaim(id: string): DClaim {
 }
 function claimState(c: DClaim) {
   if (c.state === 'IPTAL') return;
-  c.state = c.submissions.length >= store.portal!.vault.k! ? 'ERISIME_HAZIR' : 'PARCA_BEKLIYOR';
+  c.state = c.submissions.length >= vaultById(c.vaultId).k! ? 'ERISIME_HAZIR' : 'PARCA_BEKLIYOR';
 }
 
 const LABELS: [string, string][] = [
@@ -319,7 +418,7 @@ const LABELS: [string, string][] = [
 function seedAudit() {
   if (store.audit.length > 3) return;
   const t = now().getTime();
-  const vid = store.portal?.vault.id ?? uuid();
+  const vid = store.portal[0]?.vault.id ?? uuid();
   LABELS.forEach(([e, r], i) =>
     store.audit.push({
       id: store.auditSeq++,
@@ -369,7 +468,7 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
   if (is('POST', '/auth/login')) {
     const email = normalizeEmail(String(body.email ?? 'demo@ornek.com'));
     const admin = /^(admin|yonetici)/.test(email);
-    store.me = { role: admin ? Role.YONETICI : Role.SAHIP, email, userId: uuid(), consentRequired: false, isHeir: false, isTrustee: false };
+    store.me = { role: admin ? Role.YONETICI : Role.SAHIP, email, userId: uuid(), consentRequired: false, profileRequired: false, isHeir: false, isTrustee: false };
     if (admin) {
       await ensurePortalSeed();
       seedAudit();
@@ -381,7 +480,7 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
     const code = String(body.code ?? '');
     if (!/^\d{6}$/.test(code)) fail(400, ErrorCode.OTP_GECERSIZ);
     await ensurePortalSeed();
-    store.me = { role: Role.PORTAL, email: normalizeEmail(String(body.email ?? 'ayse.y@ornek.com')), userId: null, consentRequired: false, isHeir: true, isTrustee: true };
+    store.me = { role: Role.PORTAL, email: normalizeEmail(String(body.email ?? 'ayse.y@ornek.com')), userId: null, consentRequired: false, profileRequired: false, isHeir: true, isTrustee: true };
     log('OTP_GIRIS_BASARILI', null);
     return store.me;
   }
@@ -447,11 +546,30 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
     log('MIRASCI_EKLEME', v.id);
     return h;
   }
+  if ((r = method === 'PUT' || method === 'DELETE' ? m('/vaults/:id/heirs/:hid') : null)) {
+    const v = vaultOf(r.id);
+    unlocked(v);
+    const h = v.heirs.find((x) => x.id === r!.hid) ?? fail(404, ErrorCode.BULUNAMADI);
+    if (method === 'DELETE') {
+      v.heirs = v.heirs.filter((x) => x !== h);
+      cancelCerts(v.id, h.email);
+      refreshReadiness(v);
+      log('MIRASCI_SILME', v.id);
+      return { ok: true };
+    }
+    const email = normalizeEmail(String(body.email));
+    if (v.heirs.some((x) => x !== h && x.email === email)) fail(409, ErrorCode.MIRASCI_MEVCUT);
+    if (email !== h.email) cancelCerts(v.id, h.email);
+    Object.assign(h, { email, nameEnc: String(body.nameEnc) });
+    log('MIRASCI_DUZENLEME', v.id);
+    return h;
+  }
   if ((r = method === 'PUT' || method === 'DELETE' ? m('/vaults/:id/heirs/:hid/grant') : null)) {
     const v = vaultOf(r.id);
     unlocked(v);
     const h = v.heirs.find((x) => x.id === r!.hid) ?? fail(404, ErrorCode.BULUNAMADI);
     h.grant = method === 'PUT' ? 'AKTIF' : 'GERI_ALINDI';
+    if (method === 'DELETE') cancelCerts(v.id, h.email);
     refreshReadiness(v);
     log('YETKI_DEGISIKLIGI', v.id);
     return h;
@@ -459,16 +577,17 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
   if ((r = is('POST', '/vaults/:id/shares'))) {
     const v = vaultOf(r.id);
     unlocked(v);
-    const trustees = body.trustees as { index: number; email: string; nameEnc: string; commitment: string }[];
+    const trustees = body.trustees as TrusteeInput[];
     v.k = Number(body.k);
     v.n = trustees.length;
-    v.shares = trustees.map((t) => ({ index: t.index, keyVersion: v.keyVersion, state: 'DAGITIM_BEKLIYOR', trusteeEmail: t.email, trusteeNameEnc: t.nameEnc, commitment: t.commitment }));
+    v.shares = toShares(trustees, v.keyVersion);
     refreshReadiness(v);
     log('PARCA_DAGITIMI', v.id);
     return detail(v);
   }
   if ((r = is('POST', '/vaults/:id/shares/:idx/delivered'))) {
     const v = vaultOf(r.id);
+    if (body.handedOver !== true) fail(422, ErrorCode.TESLIM_BEYANI_GEREKLI);
     const s = currentShares(v).find((x) => x.index === Number(r!.idx)) ?? fail(404, ErrorCode.BULUNAMADI);
     s.state = 'DAGITILDI';
     refreshReadiness(v);
@@ -491,10 +610,10 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
       if (t) t.nameEnc = h.nameEnc;
     }
     for (const s of v.shares) s.state = 'GECERSIZ';
-    const trustees = body.trustees as { index: number; email: string; nameEnc: string; commitment: string }[];
+    const trustees = body.trustees as TrusteeInput[];
     v.k = Number(body.k);
     v.n = trustees.length;
-    v.shares.push(...trustees.map((t) => ({ index: t.index, keyVersion: v.keyVersion, state: 'DAGITIM_BEKLIYOR' as const, trusteeEmail: t.email, trusteeNameEnc: t.nameEnc, commitment: t.commitment })));
+    v.shares.push(...toShares(trustees, v.keyVersion));
     v.state = 'TASLAK';
     refreshReadiness(v);
     log('ANAHTAR_YENILEME', v.id);
@@ -512,6 +631,7 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
         log('SUREC_IPTAL', v.id);
       }
       if (v.state === 'ONAY_SURECINDE' || v.state === 'TALEBE_ACIK') v.state = 'HAZIR';
+      cancelCerts(v.id, undefined, true);
       refreshReadiness(v);
     }
     log('YASAM_KANITI', null);
@@ -528,43 +648,60 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
   // Portal
   if (is('GET', '/portal/vaults')) {
     const me = requireMe(Role.PORTAL);
-    const p = store.portal!;
-    const mine = store.claims.filter((c) => c.heirEmail === me.email && c.state !== 'IPTAL').at(-1);
-    return {
-      heir: [
-        {
-          vaultId: p.vault.id,
-          shortId: vaultShortId(p.vault.id),
-          ownerEmail: p.vault.ownerEmail,
-          vaultState: p.vault.state,
-          grant: 'AKTIF',
-          claim: mine ? { id: mine.id, state: mine.state, count: mine.submissions.length, k: p.vault.k! } : null,
-        },
-        { vaultId: p.other.id, shortId: vaultShortId(p.other.id), ownerEmail: p.other.ownerEmail, vaultState: p.other.state, grant: 'YOK', claim: null },
-      ],
+    const overview: PortalOverview = {
+      heir: store.portal.map(({ vault: v }) => {
+        const mine = store.claims.filter((c) => c.vaultId === v.id && c.heirEmail === me.email && c.state !== 'IPTAL').at(-1);
+        const cert = store.certs.filter((c) => c.vaultId === v.id && c.heirEmail === me.email).at(-1);
+        return {
+          vaultId: v.id,
+          shortId: vaultShortId(v.id),
+          ownerEmail: v.ownerEmail,
+          vaultState: v.state,
+          grant: 'AKTIF' as const,
+          claim: mine ? { id: mine.id, state: mine.state, count: mine.submissions.length, k: v.k! } : null,
+          certificate: cert ? { id: cert.id, state: cert.state, createdAt: cert.createdAt, decidedAt: cert.decidedAt, rejectReason: cert.rejectReason } : null,
+          trustees: v.state === 'TALEBE_ACIK' ? contacts(v) : [],
+        };
+      }),
       trustee: store.claims
         .filter((c) => c.state !== 'IPTAL')
-        .map((c) => ({
-          claimId: c.id,
-          vaultId: p.vault.id,
-          shortId: vaultShortId(p.vault.id),
-          ownerEmail: p.vault.ownerEmail,
-          keyVersion: 1,
-          k: p.vault.k!,
-          count: c.submissions.length,
-          state: c.state,
-          indices: [TRUSTEE_INDEX],
-          submittedIndices: c.submissions.map((s) => s.index),
-          publicKey: c.publicKey,
-        })),
+        .map((c) => {
+          const v = vaultById(c.vaultId);
+          return {
+            claimId: c.id,
+            vaultId: v.id,
+            shortId: vaultShortId(v.id),
+            ownerEmail: v.ownerEmail,
+            keyVersion: 1,
+            k: v.k!,
+            count: c.submissions.length,
+            state: c.state,
+            indices: [TRUSTEE_INDEX],
+            submittedIndices: c.submissions.map((s) => s.index),
+            publicKey: c.publicKey,
+          };
+        }),
     };
+    return overview;
+  }
+  if ((r = is('POST', '/portal/vaults/:id/death-certificate'))) {
+    const me = requireMe(Role.PORTAL);
+    const v = store.portal.find((p) => p.vault.id === r!.id)?.vault ?? fail(403, ErrorCode.YETKI_YOK);
+    if (v.state !== 'HAZIR' && v.state !== 'ONAY_SURECINDE') fail(409, ErrorCode.BELGE_SURECI_KAPALI);
+    if (pendingCert(v.id)) fail(409, ErrorCode.BASVURU_MEVCUT);
+    const doc = String(body.document ?? '');
+    const bytes = Uint8Array.from(atob(doc), (c) => c.charCodeAt(0));
+    if (new TextDecoder('latin1').decode(bytes.slice(0, 5)) !== '%PDF-') fail(422, ErrorCode.BELGE_GECERSIZ);
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const c = addCert(v, me.email, String(body.barcode), String(body.deathDate), hash);
+    documents.set(c.id, doc);
+    return { id: c.id, state: c.state, createdAt: c.createdAt, decidedAt: null, rejectReason: null };
   }
   if (is('POST', '/claims')) {
     const me = requireMe(Role.PORTAL);
-    const p = store.portal!;
-    if (body.vaultId !== p.vault.id) fail(403, ErrorCode.YETKI_YOK);
+    const p = store.portal.find((x) => x.vault.id === body.vaultId) ?? fail(403, ErrorCode.YETKI_YOK);
     if (p.vault.state !== 'TALEBE_ACIK') fail(409, ErrorCode.MIRAS_SURECI_KAPALI);
-    if (store.claims.some((c) => c.heirEmail === me.email && c.state !== 'IPTAL')) fail(409, ErrorCode.ACIK_TALEP_VAR);
+    if (store.claims.some((c) => c.vaultId === p.vault.id && c.heirEmail === me.email && c.state !== 'IPTAL')) fail(409, ErrorCode.ACIK_TALEP_VAR);
     const c: DClaim = {
       id: uuid(),
       vaultId: p.vault.id,
@@ -605,7 +742,7 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
   if ((r = is('GET', '/claims/:id/package'))) {
     const c = myClaim(r.id);
     if (c.state !== 'ERISIME_HAZIR') fail(403, ErrorCode.ERISIM_KOSULLARI);
-    const v = store.portal!.vault;
+    const v = vaultById(c.vaultId);
     log('GORUNTULEME', v.id);
     return {
       claimId: c.id,
@@ -628,6 +765,42 @@ async function route(method: string, path: string, body: Body): Promise<unknown>
   }
 
   // Yönetici
+  if (is('GET', '/admin/death-certificates')) {
+    requireMe(Role.YONETICI);
+    return store.certs
+      .map(certItem)
+      .sort((a, b) => Number(b.state === 'INCELEMEDE') - Number(a.state === 'INCELEMEDE') || b.createdAt.localeCompare(a.createdAt));
+  }
+  const cert = (id: string) => (requireMe(Role.YONETICI), store.certs.find((c) => c.id === id) ?? fail(404, ErrorCode.BULUNAMADI));
+  if ((r = is('GET', '/admin/death-certificates/:id'))) return certDetail(cert(r.id));
+  if ((r = is('GET', '/admin/death-certificates/:id/document'))) {
+    const c = cert(r.id);
+    const doc = documents.get(c.id) ?? fail(404, ErrorCode.BULUNAMADI);
+    log('BELGE_GORUNTULEME', c.vaultId);
+    return new Blob([Uint8Array.from(atob(doc), (x) => x.charCodeAt(0))], { type: 'application/pdf' });
+  }
+  if ((r = is('POST', '/admin/death-certificates/:id/decision'))) {
+    const c = cert(r.id);
+    if (c.state !== 'INCELEMEDE') fail(409, ErrorCode.DURUM_UYGUN_DEGIL);
+    const v = vaultById(c.vaultId);
+    if (body.decision === 'ONAYLA') {
+      if (body.barcodeVerified !== true || body.identityMatched !== true) fail(422, ErrorCode.ONAY_KUTULARI_GEREKLI);
+      if (v.state !== 'HAZIR' && v.state !== 'ONAY_SURECINDE') fail(409, ErrorCode.DURUM_UYGUN_DEGIL);
+      const t = iso(now());
+      v.process = { ...(v.process ?? { id: uuid(), startedAt: t, endsAt: t, stagesSent: [] }), trigger: 'OLUM_BELGESI', state: 'BELGEYLE_ACILDI' };
+      v.state = 'TALEBE_ACIK';
+      c.state = 'ONAYLANDI';
+      log('KASA_ACILDI', v.id);
+    } else {
+      const reason = String(body.reason ?? '').trim();
+      if (!reason) fail(422, ErrorCode.RET_NEDENI_GEREKLI);
+      c.state = 'REDDEDILDI';
+      c.rejectReason = reason;
+    }
+    c.decidedAt = iso(now());
+    log(c.state === 'ONAYLANDI' ? 'BELGE_ONAY' : 'BELGE_RET', v.id);
+    return certDetail(c);
+  }
   if (is('GET', '/admin/audit')) {
     requireMe(Role.YONETICI);
     const q = new URLSearchParams(qs ?? '');

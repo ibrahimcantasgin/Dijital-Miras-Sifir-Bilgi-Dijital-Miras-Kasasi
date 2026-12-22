@@ -5,8 +5,9 @@ import { decryptAsset, type AssetPlain } from '@dm/crypto';
 import { get } from '../../api';
 import { AssetView, downloadAssetFile, TYPE_META } from '../../assets';
 import { formatDay } from '../../format';
-import { Loading, Notice, PageHeader, Stat, StateBadge } from '../../ui';
-import { joinTr, LOCKED, lockedMessage, missingForReady, selectVault, useVault } from '../../vaults';
+import { IconCheck } from '../../icons';
+import { Badge, Loading, Notice, PageHeader, Stat, StateBadge } from '../../ui';
+import { LOCKED, lockedMessage, readinessChecklist, selectVault, useVault } from '../../vaults';
 import type { AssetDto } from '@dm/shared';
 
 interface Row {
@@ -47,7 +48,6 @@ export function VaultDetailPage() {
   if (!vault) return <Loading>Kasa yükleniyor…</Loading>;
 
   const locked = LOCKED.includes(vault.state);
-  const missing = missingForReady(vault);
 
   return (
     <>
@@ -62,10 +62,27 @@ export function VaultDetailPage() {
         side={<StateBadge state={vault.state} />}
       />
 
-      {missing.length > 0 && (
-        <Notice kind="warning" title="Kasa henüz hazır değil">
-          Eksik: {joinTr(missing)}.
-        </Notice>
+      {vault.state === 'TASLAK' && (
+        <section className="card" aria-labelledby="hazirlik">
+          <h2 id="hazirlik">Kasa henüz hazır değil</h2>
+          <p className="card-sub">Aşağıdakilerin hepsi tamamlanınca kasa HAZIR olur ve yaşam kanıtı takibi başlar.</p>
+          <ul className="list">
+            {readinessChecklist(vault).map((c) => (
+              <li className="list-row" key={c.text}>
+                <span className={`check-circle small${c.ok ? '' : ' off'}`} aria-hidden="true">
+                  <IconCheck />
+                </span>
+                <div className="main">
+                  <div className="title">
+                    {c.text}
+                    <span className="sr-only">{c.ok ? ': tamam' : ': eksik'}</span>
+                  </div>
+                </div>
+                <div className="side">{c.ok ? <Badge tone="ok">Tamam</Badge> : <Link to={c.to}>{c.action}</Link>}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {locked && <Notice kind="warning" title="Kasa kilitli">{lockedMessage}</Notice>}
 

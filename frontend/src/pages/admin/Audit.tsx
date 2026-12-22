@@ -17,6 +17,8 @@ export const EVENT_LABELS: Record<string, string> = {
   KASA_OLUSTURMA: 'Kasa oluşturma',
   VARLIK_OLUSTURMA: 'Varlık ekleme',
   MIRASCI_EKLEME: 'Mirasçı ekleme',
+  MIRASCI_DUZENLEME: 'Mirasçı düzenleme',
+  MIRASCI_SILME: 'Mirasçı silme',
   YETKI_DEGISIKLIGI: 'Yetki değişikliği',
   ESIK_DEGISIKLIGI: 'Eşik değişikliği',
   PARCA_DAGITIMI: 'Parça dağıtımı',
@@ -27,6 +29,14 @@ export const EVENT_LABELS: Record<string, string> = {
   SUREC_KADEME: 'Hatırlatma kademesi',
   SUREC_IPTAL: 'Onay süreci iptali',
   SUREC_SURE_DOLDU: 'Onay süresi doldu',
+  KASA_ACILDI: 'Kasa belgeyle açıldı',
+  BELGE_BASVURUSU: 'Ölüm belgesi başvurusu',
+  BELGE_BASVURUSU_RED: 'Ölüm belgesi başvurusu',
+  BELGE_GORUNTULEME: 'Ölüm belgesi açıldı',
+  BELGE_ONAY: 'Ölüm belgesi onayı',
+  BELGE_RET: 'Ölüm belgesi reddi',
+  BELGE_IPTAL: 'Ölüm belgesi iptali',
+  BELGE_SILINDI: 'Ölüm belgesi içeriği silindi',
   YASAM_KANITI: 'Yaşam kanıtı',
   ARALIK_DEGISIKLIGI: 'Aralık değişikliği',
   PAROLA_DEGISIKLIGI: 'Parola değişikliği',
@@ -48,11 +58,13 @@ const FILTER_LABELS: Record<string, string> = {
   GIRIS_BASARISIZ: 'Giriş (başarısız)',
   OTP_GIRIS_BASARILI: 'Kodla giriş (başarılı)',
   OTP_GIRIS_BASARISIZ: 'Kodla giriş (başarısız)',
+  BELGE_BASVURUSU: 'Ölüm belgesi başvurusu (kabul)',
+  BELGE_BASVURUSU_RED: 'Ölüm belgesi başvurusu (ret)',
   PARCA_SUNUMU_KABUL: 'Parça sunumu (kabul)',
   PARCA_SUNUMU_RED: 'Parça sunumu (ret)',
 };
 
-const ROLE_LABELS: Record<string, string> = { SAHIP: 'Sahip', PORTAL: 'Portal', YONETICI: 'Yönetici', SISTEM: 'Sistem', ANONIM: 'Anonim' };
+const ROLE_LABELS: Record<string, string> = { SAHIP: 'Sahip', PORTAL: 'Portal', YONETICI: 'Yönetici', SISTEM: 'Sistem', ZAMANLAYICI: 'Zamanlayıcı', ANONIM: 'Anonim' };
 
 const reasonText = (r: string) => r.toLocaleLowerCase('tr-TR').replace(/_/g, ' ');
 
