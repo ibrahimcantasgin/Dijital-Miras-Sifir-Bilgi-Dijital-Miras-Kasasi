@@ -13,6 +13,8 @@ export interface Config {
   jwtSecret: string;
   /** OTP kodlarının HMAC özeti için sunucu sırrı */
   otpSecret: string;
+  /** Ölüm belgelerinin AES-256-GCM anahtarı (32 bayt) */
+  docEncKey: Buffer;
   cookieSecure: boolean;
   forceHttps: boolean;
   appUrl: string;
@@ -35,6 +37,13 @@ function required(env: NodeJS.ProcessEnv, key: string, devDefault: string): stri
   return devDefault;
 }
 
+/** DOC_ENC_KEY: Base64 kodlu tam 32 bayt. Geliştirmede sabit bir anahtar kullanılır; üretimde zorunludur. */
+function docKey(env: NodeJS.ProcessEnv): Buffer {
+  const key = Buffer.from(required(env, 'DOC_ENC_KEY', Buffer.alloc(32, 'gelistirme-belge-anahtari').toString('base64')), 'base64');
+  if (key.length !== 32) throw new Error('DOC_ENC_KEY Base64 kodlu 32 bayt olmalıdır (openssl rand -base64 32)');
+  return key;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const databaseUrl = required(env, 'DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/dijital_miras');
   return {
@@ -43,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     schedulerDatabaseUrl: env.SCHEDULER_DATABASE_URL || databaseUrl,
     jwtSecret: required(env, 'JWT_SECRET', 'gelistirme-jwt-sirri-uretimde-degistirin'),
     otpSecret: required(env, 'OTP_SECRET', 'gelistirme-otp-sirri-uretimde-degistirin'),
+    docEncKey: docKey(env),
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === '1' : env.NODE_ENV === 'production',
     forceHttps: env.FORCE_HTTPS === '1',
     appUrl: env.APP_URL ?? 'http://localhost:5173',

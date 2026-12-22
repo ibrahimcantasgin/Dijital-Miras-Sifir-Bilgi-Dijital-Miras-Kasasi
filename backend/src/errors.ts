@@ -42,6 +42,8 @@ function safePath(path: string): string {
   return path.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id');
 }
 
+const CERT_PATH = /\/death-certificates?(\/|$)/;
+
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   const olayNo = newEventNo();
   let status = 500;
@@ -57,14 +59,15 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     status = err.status;
     if (status === 413 || err.type === 'entity.too.large') {
       status = 413;
-      code = ErrorCode.BOYUT_ASIMI;
+      code = CERT_PATH.test(req.path) ? ErrorCode.BELGE_BOYUT_ASIMI : ErrorCode.BOYUT_ASIMI;
     } else if (status === 404 || status === 405) {
       status = 404;
       code = ErrorCode.BULUNAMADI;
     } else if (status === 401) {
       code = ErrorCode.OTURUM_GEREKLI;
     } else if (status >= 400 && status < 500) {
-      status = 400;
+      // Ölüm belgesi uçlarında eksik veya geçersiz alan 422 döner
+      status = CERT_PATH.test(req.path) ? 422 : 400;
       code = ErrorCode.DOGRULAMA_HATASI;
     } else {
       status = 500;

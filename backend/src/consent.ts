@@ -8,18 +8,22 @@ export const CONSENT_TEXT = `DİJİTAL MİRAS — KİŞİSEL VERİLERİN İŞLEN
 
 Veri sorumlusu: Dijital Miras proje ekibi (Gazi Üniversitesi Teknoloji Fakültesi, BMT-315 pilot uygulaması).
 
-İşlenen kişisel veriler: Yalnızca e-posta adresiniz ile sistemin çalışması için gereken işletim verileri (hesap durumu, işlem zamanları, oturum kayıtları). Kasalarınıza eklediğiniz varlıklar, kasa adları, mirasçı ve güvenilir kişi adları tarayıcınızda AES-256-GCM ile şifrelenir; sunucu bu içerikleri düz metin olarak hiçbir zaman görmez ve okuyamaz. Ana parolanız sunucuya gönderilmez.
+İşlenen kişisel veriler: Adınız soyadınız, doğum tarihiniz, e-posta adresiniz ve sistemin çalışması için gereken işletim verileri (hesap durumu, işlem zamanları, oturum kayıtları). T.C. kimlik numarası istenmez. Kasalarınıza eklediğiniz varlıklar, kasa adları ve mirasçı adları tarayıcınızda AES-256-GCM ile şifrelenir; sunucu bu içerikleri düz metin olarak hiçbir zaman görmez ve okuyamaz. Ana parolanız sunucuya gönderilmez.
 
-Mirasçı ve güvenilir kişiler: Kasa sahibinin kaydettiği mirasçı ve güvenilir kişilerin yalnızca e-posta adresleri, kendilerine bildirim göndermek amacıyla düz olarak; adları ise şifreli olarak saklanır.
+Mirasçılar: Kasa sahibinin kaydettiği mirasçıların e-posta adresleri bildirim göndermek amacıyla düz olarak, adları şifreli olarak saklanır.
 
-İşleme amaçları: Hesabın oluşturulması ve doğrulanması, oturum güvenliği, yaşam kanıtı hatırlatmaları, mirasçı ve güvenilir kişilere bildirim gönderilmesi, güvenlik ve denetim kayıtlarının tutulması.
+Güvenilir kişiler: Kasa sahibinin kaydettiği güvenilir kişilerin adı soyadı, e-posta adresi ve verildiyse telefon numarası düz olarak saklanır. Bu bilgiler kasa açıldığında, anahtar parçalarının toplanabilmesi için o kasanın yetkili mirasçılarına iletilir.
+
+Ölüm belgesi: Yetkili bir mirasçı, kasa sahibinin vefat ettiğini bildirmek için ölüm belgesi (PDF), belgenin barkod numarasını ve ölüm tarihini sunabilir. Belge sunucuda şifreli saklanır; yalnızca Sistem Yöneticisi tarafından, hesap kaydındaki ad soyad ve doğum tarihiyle karşılaştırılmak üzere açılır. Belgenin içeriği karardan veya başvurunun iptalinden 30 gün sonra silinir; belgenin özeti, barkodu, ölüm tarihi ve karar kaydı kalır.
+
+İşleme amaçları: Hesabın oluşturulması ve doğrulanması, oturum güvenliği, yaşam kanıtı hatırlatmaları, ölüm belgesi başvurusunun incelenmesi, mirasçı ve güvenilir kişilere bildirim gönderilmesi, güvenlik ve denetim kayıtlarının tutulması.
 
 Hukuki sebep: KVKK md. 5/1 kapsamında açık rızanız ve md. 5/2-c (sözleşmenin ifası), md. 5/2-f (meşru menfaat).
 
 Aktarım: Kişisel verileriniz yalnızca e-posta iletimi için TLS korumalı SMTP servis sağlayıcısına aktarılır. Yurt dışına aktarım yapılmaz.
 
-Saklama: Veriler hesabınız süresince saklanır; denetim kayıtları kişisel veri içermez.
+Saklama: Veriler hesabınız süresince, ölüm belgesinin içeriği yukarıda belirtilen süreyle saklanır; denetim kayıtları kişisel veri içermez.
 
 Haklarınız (KVKK md. 11): Verilerinizin işlenip işlenmediğini öğrenme, düzeltilmesini veya silinmesini isteme ve itiraz etme haklarına sahipsiniz.
 
-Önemli: Dijital Miras bir vasiyetname yerine geçmez, resmi ölüm tespiti yapmaz ve mirasçılık belgesi düzenlemez. Hareketsizlik yalnızca onay sürecini başlatır; kasa içeriğine erişim için mirasçının talebi, erişim yetkisi ve yeterli sayıda güvenilir kişinin parça sunması birlikte gerekir.`;
+Önemli: Dijital Miras bir vasiyetname yerine geçmez, resmi ölüm tespiti yapmaz ve mirasçılık belgesi düzenlemez. Kasa, yanıtsız kalan 30 günlük onay süreci sonunda veya doğrulanan bir ölüm belgesiyle erişim talebine açılır; kasa içeriğine erişim için mirasçının talebi, erişim yetkisi ve yeterli sayıda güvenilir kişinin parça sunması birlikte gerekir.`;

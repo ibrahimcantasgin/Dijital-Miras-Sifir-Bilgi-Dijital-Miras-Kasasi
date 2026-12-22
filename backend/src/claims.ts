@@ -19,7 +19,7 @@ export async function validShareCount(db: Queryable, claimId: string): Promise<n
 
 /**
  * FR-4.5.8–4.5.9, BR-08: kasanın açık taleplerini İPTAL yapar ve şifreli parça sunumlarını siler.
- * "Süreç durduruldu" bildirimi gidecek adresleri döndürür (talep sahibi mirasçılar ve güncel parça sahipleri).
+ * Yetkisi sonradan değişmiş olsa da talep sahibi mirasçıların adreslerini döndürür; güvenilir kişileri çağıran ekler.
  */
 export function createCancelOpenClaims(sm: StateMachinePort, audit: Audit) {
   return async function cancelOpenClaims(db: Queryable, vaultId: string): Promise<string[]> {
@@ -36,12 +36,6 @@ export function createCancelOpenClaims(sm: StateMachinePort, audit: Audit) {
       await audit(db, { event: AuditEvent.TALEP_IPTAL, actorRole: 'SAHIP', vaultId, result: AuditResult.BASARILI });
       notify.push(c.heir_email);
     }
-    const { rows: trustees } = await db.query<{ email: string }>(
-      `SELECT DISTINCT t.email FROM shares s JOIN trustees t ON t.id = s.trustee_id JOIN vaults v ON v.id = s.vault_id
-       WHERE s.vault_id = $1 AND s.key_version = v.key_version AND s.state <> 'GECERSIZ'`,
-      [vaultId],
-    );
-    notify.push(...trustees.map((t) => t.email));
     return notify;
   };
 }

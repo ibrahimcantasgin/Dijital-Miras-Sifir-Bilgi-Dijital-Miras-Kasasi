@@ -19,7 +19,7 @@ import {
   type PoolLike,
   type SchedulerDeps,
 } from '@dm/background';
-import { ErrorCode, Role } from '@dm/shared';
+import { ErrorCode, MAX_CERT_BYTES, Role } from '@dm/shared';
 import type { Config } from './config.js';
 import type { AppDeps } from './context.js';
 import { createAudit } from './audit.js';
@@ -31,6 +31,7 @@ import { authRouter, verifyOwnerSecret } from './routes/auth.js';
 import { vaultsRouter } from './routes/vaults.js';
 import { portalRouter } from './routes/portal.js';
 import { adminRouter } from './routes/admin.js';
+import { adminCertificatesRouter } from './routes/adminCertificates.js';
 import { devRouter } from './routes/dev.js';
 
 export const OPENAPI_PATH = fileURLToPath(new URL('../../güvenlik_mimarisi/openapi.yaml', import.meta.url));
@@ -87,10 +88,16 @@ export function createApp(deps: AppDeps, opts: { devMailbox?: MemoryMailer } = {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(securityHeaders(deps.config));
-  // Varlık sınırı 1 MiB; base64 ve sarmalayıcı payı için 3 MB
-  app.use('/api', express.json({ limit: '3mb' }));
   app.use('/api', cookieParser());
   app.use('/api', loadSession(deps.pool, deps.config, deps.clock));
+  // Ölüm belgesi 5 MB PDF'tir ve Base64 ile ~6,7 MB olur. Büyük gövde yalnız bu uçta ve yalnız portal oturumuyla okunur.
+  app.post(
+    '/api/portal/vaults/:id/death-certificate',
+    requireRole(deps.pool, deps.audit, Role.PORTAL),
+    express.json({ limit: Math.ceil((MAX_CERT_BYTES * 4) / 3) + 4096 }),
+  );
+  // Varlık sınırı 1 MiB; base64 ve sarmalayıcı payı için 3 MB
+  app.use('/api', express.json({ limit: '3mb' }));
   app.use(
     OpenApiValidator.middleware({
       apiSpec: OPENAPI_PATH,
@@ -121,6 +128,7 @@ export function createApp(deps: AppDeps, opts: { devMailbox?: MemoryMailer } = {
   );
   api.use(portalRouter(deps));
   api.use(adminRouter(deps));
+  api.use(adminCertificatesRouter(deps));
   if (deps.config.devTools) api.use(devRouter(deps, opts.devMailbox));
   api.use((_req, _res, next) => next(new ApiError(404, ErrorCode.BULUNAMADI)));
   app.use('/api', api);

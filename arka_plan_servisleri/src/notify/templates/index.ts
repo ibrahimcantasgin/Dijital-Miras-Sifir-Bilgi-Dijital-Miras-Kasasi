@@ -22,23 +22,37 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-function v(vars: EmailVars, key: string): string {
-  const value = vars[key];
-  return value === null || value === undefined ? '' : String(value);
+/** Satırlara bölünmüş değişken (güvenilir kişi listesi) */
+function lines(vars: EmailVars, key: string): string[] {
+  return String(vars[key] ?? '').split('\n').filter(Boolean).map((l) => v({ l }, 'l'));
 }
 
-/** Paragraf listesinden düz metin ve HTML üretir. Bağlantılar [metin](url) yazılır. */
+function v(vars: EmailVars, key: string): string {
+  const value = vars[key];
+  // Satır sonu dahil kontrol karakterleri boşluğa çevrilir; çok satırlı liste için lines() kullanılır
+  // eslint-disable-next-line no-control-regex
+  return value === null || value === undefined ? '' : String(value).replace(/[\u0000-\u001f\u007f]/g, ' ');
+}
+
+/**
+ * Bağlantı işareti. Kontrol karakterleri kullanılır ve v() bunları değişkenlerden ayıklar; böylece ad, telefon veya
+ * ret nedeni gibi kullanıcı metni iletide bağlantı oluşturamaz.
+ */
+const link = (label: string, url: string) => `\u0001${label}\u0002${url}\u0003`;
+const LINK_RE = /\u0001([^\u0001-\u0003]*)\u0002([^\u0001-\u0003]*)\u0003/g;
+
+/** Paragraf listesinden düz metin ve HTML üretir. */
 function build(subject: string, paragraphs: string[]): RenderedEmail {
   const footer = ['—', 'Dijital Miras: Sıfır Bilgi Dijital Miras Kasası', LEGAL, 'Bu ileti otomatik gönderilmiştir; yanıtlamayın.'];
   const all = [...paragraphs, '', ...footer];
-  const text = all.map((p) => p.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1: $2')).join('\n');
+  const text = all.map((p) => p.replace(LINK_RE, '$1: $2')).join('\n');
   const html =
     '<!doctype html><html lang="tr"><body style="font-family:Arial,sans-serif;color:#1f2937;line-height:1.5">' +
     all
       .map((p) =>
         p === ''
           ? '<br>'
-          : `<p>${esc(p).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, t, u) => `<a href="${u}">${t}</a>`)}</p>`,
+          : `<p>${esc(p).replace(LINK_RE, (_m, t, u) => `<a href="${u}">${t}</a>`)}</p>`,
       )
       .join('') +
     '</body></html>';
@@ -54,7 +68,7 @@ export function renderEmail(template: EmailTemplate, vars: EmailVars, ctx: Rende
       return build('Dijital Miras: e-posta adresinizi doğrulayın', [
         'Merhaba,',
         'Dijital Miras hesabınızı etkinleştirmek için aşağıdaki bağlantıyı açın. Bağlantı tek kullanımlıktır ve 24 saat geçerlidir.',
-        `[E-postamı doğrula](${app}/dogrula?token=${encodeURIComponent(v(vars, 'token'))})`,
+        `${link('E-postamı doğrula', `${app}/dogrula?token=${encodeURIComponent(v(vars, 'token'))}`)}`,
         'Bu hesabı siz oluşturmadıysanız iletiyi yok sayabilirsiniz.',
       ]);
     case EmailTemplate.OTP_KODU:
@@ -68,18 +82,18 @@ export function renderEmail(template: EmailTemplate, vars: EmailVars, ctx: Rende
       return build('Dijital Miras: mirasçı olarak belirlendiniz', [
         'Merhaba,',
         `${v(vars, 'ownerEmail')} adresli kullanıcı, Dijital Miras platformunda ${v(vars, 'vaultShortId')} kısa kimlikli dijital kasası için e-posta adresinizi mirasçı olarak kaydetti.`,
-        'Bu kayıt, kasa sahibinin yaşam kanıtı süreci dolduğunda kasaya erişim talebi oluşturabilmeniz amacıyla yapılmıştır. Şu anda yapmanız gereken bir işlem yoktur; süreç açıldığında size ayrıca e-posta gönderilir.',
+        'Bu kayıt, kasa açıldığında erişim talebi oluşturabilmeniz amacıyla yapılmıştır. Kasa, sahibinin yaşam kanıtı süreci yanıtsız dolduğunda veya sunduğunuz ölüm belgesi doğrulandığında açılır; açıldığında size ayrıca e-posta gönderilir. Şu anda yapmanız gereken bir işlem yoktur.',
         'Kasa içeriği bu iletide yer almaz ve size bu aşamada açılmaz.',
-        `Kişisel verilerinizin işlenmesine ilişkin [aydınlatma metni](${consent}).`,
+        `Kişisel verilerinizin işlenmesine ilişkin ${link('aydınlatma metni', consent)}.`,
       ]);
     case EmailTemplate.GUVENILIR_KISI_BILGILENDIRME:
       return build('Dijital Miras: güvenilir kişi olarak belirlendiniz', [
         'Merhaba,',
         `${v(vars, 'ownerEmail')} adresli kullanıcı, Dijital Miras platformunda ${v(vars, 'vaultShortId')} kısa kimlikli dijital kasası için e-posta adresinizi güvenilir kişi olarak kaydetti.`,
         `Kasa sahibi size ${v(vars, 'index')} numaralı anahtar parça kartını (anahtar sürümü ${v(vars, 'keyVersion')}) kendisi iletmiştir. Kartı güvenli bir yerde saklayın; kart tek başına kasayı açmaz.`,
-        'Bir mirasçı erişim talebi oluşturduğunda size e-posta gelir; parçanızı yalnızca o zaman portaldan sunarsınız.',
+        'Kasa açıldığında size e-posta gelir; parçanızı yalnızca o zaman portaldan sunarsınız. Adınız, e-posta adresiniz ve verildiyse telefonunuz kasa açıldığında yetkili mirasçılara iletilir.',
         'Bu ileti parça değerini içermez.',
-        `Kişisel verilerinizin işlenmesine ilişkin [aydınlatma metni](${consent}).`,
+        `Kişisel verilerinizin işlenmesine ilişkin ${link('aydınlatma metni', consent)}.`,
       ]);
     case EmailTemplate.YASAM_KANITI_HATIRLATMA: {
       const stage = Number(vars.stage ?? 0);
@@ -91,48 +105,87 @@ export function renderEmail(template: EmailTemplate, vars: EmailVars, ctx: Rende
         'Merhaba,',
         intro,
         '30 gün içinde onay vermezseniz kasalarınız mirasçılarınızın erişim talebine açılır. Erişim yine de en az K güvenilir kişinin parça sunmasını gerektirir.',
-        `Hayattaysanız giriş yapıp "Yaşam Kanıtı" sayfasında ana parolanızla onay verin: [Giriş yap](${app}/giris)`,
+        `Hayattaysanız giriş yapıp "Yaşam Kanıtı" sayfasında ana parolanızla onay verin: ${link('Giriş yap', `${app}/giris`)}`,
         'Bu iletideki bağlantı tek başına onay vermez; onay için ana parolanız gerekir.',
       ]);
     }
-    case EmailTemplate.TALEBE_ACIK:
-      return build('Dijital Miras: erişim talebi oluşturabilirsiniz', [
+    case EmailTemplate.BELGE_BASVURUSU_SAHIP:
+      return build('Dijital Miras: vefat ettiğinize dair belge sunuldu', [
         'Merhaba,',
-        `${v(vars, 'ownerEmail')} adresli kullanıcının ${v(vars, 'vaultShortId')} kısa kimlikli kasası için 30 günlük onay süreci yanıtsız tamamlandı.`,
-        `Mirasçı portalına e-posta kodunuzla girip erişim talebi oluşturabilirsiniz: [Mirasçı portalı](${portal})`,
-        'Kasa içeriği, güvenilir kişiler yeterli sayıda parça sunana kadar kapalı kalır.',
+        `${v(vars, 'vaultShortId')} kısa kimlikli kasanız için vefat ettiğinize dair belge sunuldu. Bu doğru değilse giriş yapıp yaşam kanıtınızı onaylayın.`,
+        `"Yaşam Kanıtı" sayfasında ana parolanızla onay verdiğinizde başvuru iptal edilir: ${link('Giriş yap', `${app}/giris`)}`,
+        'Belge onaylanırsa kasanız 30 gün beklenmeden mirasçılarınızın erişim talebine açılır.',
+        'Bu iletideki bağlantı tek başına onay vermez; onay için ana parolanız gerekir.',
+      ]);
+    case EmailTemplate.BELGE_REDDEDILDI:
+      return build('Dijital Miras: ölüm belgesi başvurunuz reddedildi', [
+        'Merhaba,',
+        `${v(vars, 'ownerEmail')} adresli kullanıcının ${v(vars, 'vaultShortId')} kısa kimlikli kasası için sunduğunuz ölüm belgesi onaylanmadı.`,
+        `Ret nedeni: ${v(vars, 'reason')}`,
+        `Kasanın durumu değişmedi. Eksiği giderip portaldan yeniden başvurabilirsiniz: ${link('Mirasçı portalı', portal)}`,
+      ]);
+    case EmailTemplate.TALEBE_ACIK: {
+      const contacts = lines(vars, 'trustees');
+      return build('Dijital Miras: kasa açılış aşamasında', [
+        'Merhaba,',
+        `${v(vars, 'ownerEmail')} adresli kullanıcının ${v(vars, 'vaultShortId')} kısa kimlikli kasası ${
+          vars.trigger === 'OLUM_BELGESI' ? 'ölüm belgesinin doğrulanmasıyla' : '30 günlük onay süreci yanıtsız tamamlandığı için'
+        } erişim talebine açıldı.`,
+        `1. Portala e-posta kodunuzla girip talep parolanızı belirleyin ve erişim talebi oluşturun: ${link('Mirasçı portalı', portal)}`,
+        '2. Aşağıdaki güvenilir kişilerden anahtar parçalarını portala girmelerini isteyin:',
+        ...contacts.map((c) => `• ${c}`),
+        'Kasa içeriği, güvenilir kişiler yeterli sayıda parça sunana kadar kapalı kalır. Güvenilir kişiler içeriği göremez.',
+      ]);
+    }
+    case EmailTemplate.PARCA_GIR_CAGRISI:
+      return build('Dijital Miras: anahtar parçanızı girmeniz bekleniyor', [
+        'Merhaba,',
+        `${v(vars, 'ownerEmail')} adresli kasa sahibinin yaşam döngüsü sona erdi ve ${v(vars, 'vaultShortId')} kısa kimlikli kasası erişim talebine açıldı.`,
+        `Güvenilir kişi olarak sakladığınız parça kartındaki kodu portala girmeniz bekleniyor: ${link('Portal', portal)}`,
+        'Kod, bir mirasçı erişim talebi oluşturduğunda girilebilir. Portalda henüz açık talep görünmüyorsa talep oluştuğunda size yeniden e-posta gelir.',
+        'Parçanız tarayıcınızda şifrelenir; sunucu ve e-posta parça değerini görmez. Kasa içeriği size gösterilmez.',
       ]);
     case EmailTemplate.SUREC_DURDURULDU:
       return build('Dijital Miras: süreç durduruldu', [
         'Merhaba,',
-        `${v(vars, 'ownerEmail')} adresli kasa sahibi yaşam kanıtını onayladı. ${v(vars, 'vaultShortId')} kısa kimlikli kasa için açık erişim talepleri iptal edildi ve sunulmuş parçalar silindi.`,
+        `${v(vars, 'ownerEmail')} adresli kasa sahibi yaşam kanıtını onayladı. ${v(vars, 'vaultShortId')} kısa kimlikli kasa için açılış süreci durduruldu; varsa ölüm belgesi başvurusu ve erişim talepleri iptal edildi, sunulmuş parçalar silindi.`,
         'Şu anda yapmanız gereken bir işlem yoktur.',
       ]);
     case EmailTemplate.TALEP_OLUSTURULDU_SAHIP:
       return build('Dijital Miras: kasanız için erişim talebi oluşturuldu', [
         'Merhaba,',
         `${v(vars, 'vaultShortId')} kısa kimlikli kasanız için bir mirasçınız erişim talebi oluşturdu.`,
-        `Hayattaysanız giriş yapıp yaşam kanıtı vererek talebi iptal edebilirsiniz: [Giriş yap](${app}/giris)`,
+        `Hayattaysanız giriş yapıp yaşam kanıtı vererek talebi iptal edebilirsiniz: ${link('Giriş yap', `${app}/giris`)}`,
       ]);
     case EmailTemplate.TALEP_OLUSTURULDU_GUVENILIR:
       return build('Dijital Miras: parçanızı sunmanız isteniyor', [
         'Merhaba,',
         `${v(vars, 'ownerEmail')} adresli kullanıcının ${v(vars, 'vaultShortId')} kısa kimlikli kasası için bir mirasçı erişim talebi oluşturdu.`,
-        `Güvenilir kişi olarak saklamanız istenen parça kartını portala e-posta kodunuzla girip sunabilirsiniz: [Portal](${portal})`,
+        `Güvenilir kişi olarak saklamanız istenen parça kartını portala e-posta kodunuzla girip sunabilirsiniz: ${link('Portal', portal)}`,
         'Parçanız tarayıcınızda talebe özel anahtarla şifrelenir; sunucu ve e-posta parça değerini görmez.',
+      ]);
+    case EmailTemplate.KASA_ACILDI:
+      return build('Dijital Miras: kasa açıldı', [
+        'Merhaba,',
+        `${v(vars, 'vaultShortId')} kısa kimlikli kasa için yeterli sayıda geçerli parça sunuldu ve kasa açıldı.`,
+        vars.claim === 'HAZIR'
+          ? `Portala e-posta kodunuzla girin ve talep parolanızla kasa içeriğini tarayıcınızda görüntüleyin: ${link('Mirasçı portalı', portal)}`
+          : vars.claim === 'BEKLIYOR'
+            ? `Sizin talebiniz için parçalar henüz tamamlanmadı; tamamlandığında ayrıca e-posta alırsınız: ${link('Mirasçı portalı', portal)}`
+            : `İçeriği görebilmek için önce kendi erişim talebinizi oluşturmanız gerekir: ${link('Mirasçı portalı', portal)}`,
       ]);
     case EmailTemplate.ERISIME_HAZIR:
       return build('Dijital Miras: talebiniz erişime hazır', [
         'Merhaba,',
         `${v(vars, 'vaultShortId')} kısa kimlikli kasa için yeterli sayıda geçerli parça sunuldu.`,
-        `Portala e-posta kodunuzla girin ve talep parolanızla kasa içeriğini tarayıcınızda görüntüleyin: [Mirasçı portalı](${portal})`,
+        `Portala e-posta kodunuzla girin ve talep parolanızla kasa içeriğini tarayıcınızda görüntüleyin: ${link('Mirasçı portalı', portal)}`,
       ]);
     case EmailTemplate.ILK_GORUNTULEME:
       return build('Dijital Miras: kasanız görüntülendi', [
         'Merhaba,',
         `${v(vars, 'vaultShortId')} kısa kimlikli kasanızın içeriği ${v(vars, 'at')} tarihinde bir mirasçınız tarafından ilk kez açıldı.`,
         'Görüntülenmiş içerik geri alınamaz. Hayattaysanız yaşam kanıtı vererek sonraki erişimleri kapatabilirsiniz.',
-        `[Giriş yap](${app}/giris)`,
+        `${link('Giriş yap', `${app}/giris`)}`,
       ]);
     default: {
       const never: never = template;
@@ -141,5 +194,5 @@ export function renderEmail(template: EmailTemplate, vars: EmailVars, ctx: Rende
   }
 }
 
-/** Gönderimden sonra outbox'ta tutulmaması gereken değişkenler (kod ve tek kullanımlık bağlantı belirteci) */
-export const SENSITIVE_VARS = ['code', 'token'];
+/** Gönderimden sonra outbox'ta tutulmaması gereken değişkenler: kod, tek kullanımlık belirteç, güvenilir kişi iletişim bilgisi, ret nedeni */
+export const SENSITIVE_VARS = ['code', 'token', 'trustees', 'reason'];

@@ -14,6 +14,7 @@ import {
   AuditResult,
   EmailTemplate,
   PROCESS_DAYS,
+  ProcessTrigger,
   STAGE_DAYS,
   vaultShortId,
   type AuditPort,
@@ -23,6 +24,8 @@ import {
 } from '@dm/shared';
 import { withTx, type PoolLike, type TxClient } from '../db.js';
 import { addDays, DAY_MS } from '../clock.js';
+import { purgeCertificates } from './certificates.js';
+import { openVault } from './openVault.js';
 
 export interface SchedulerDeps {
   pool: PoolLike;
@@ -37,6 +40,7 @@ export interface ScanReport {
   stageReminders: number;
   expired: number;
   skipped: number;
+  purgedDocuments: number;
 }
 
 export const STAGE0_REF = 'liveness0:';
@@ -44,8 +48,9 @@ export const STAGE0_REF = 'liveness0:';
 const SYSTEM = { actorRole: 'ZAMANLAYICI', actorId: null };
 
 export async function runDailyScan(deps: SchedulerDeps): Promise<ScanReport> {
-  const report: ScanReport = { firstReminders: 0, stageReminders: 0, expired: 0, skipped: 0 };
+  const report: ScanReport = { firstReminders: 0, stageReminders: 0, expired: 0, skipped: 0, purgedDocuments: 0 };
   const now = deps.clock.now();
+  let failure: unknown;
 
   // 1) 30 gün onaysız dolan süreçler → SÜRE DOLDU, kasa TALEBE AÇIK (FR-4.5.10)
   const { rows: due } = await deps.pool.query<{ id: string; vault_id: string }>(
@@ -54,28 +59,13 @@ export async function runDailyScan(deps: SchedulerDeps): Promise<ScanReport> {
   );
   for (const p of due) {
     try {
-      await withTx(deps.pool, async (c) => {
-        await deps.stateMachine.transition(c, 'process', p.id, 'SURE_DOLDU');
-        await c.query(`UPDATE liveness_processes SET closed_at = $2 WHERE id = $1`, [p.id, now]);
-        await deps.stateMachine.transition(c, 'vault', p.vault_id, 'TALEBE_ACIK');
-        const owner = await ownerEmail(c, p.vault_id);
-        const { rows: heirs } = await c.query<{ email: string }>(
-          `SELECT h.email FROM heirs h JOIN grants g ON g.heir_id = h.id
-           WHERE h.vault_id = $1 AND g.state = 'AKTIF'`,
-          [p.vault_id],
-        );
-        for (const h of heirs) {
-          await deps.enqueueEmail(c, EmailTemplate.TALEBE_ACIK, h.email, {
-            ownerEmail: owner,
-            vaultShortId: vaultShortId(p.vault_id),
-          });
-        }
-        await deps.audit(c, { ...SYSTEM, event: AuditEvent.SUREC_SURE_DOLDU, vaultId: p.vault_id, result: AuditResult.BASARILI });
-      });
+      await withTx(deps.pool, (c) => openVault(deps, c, p.vault_id, ProcessTrigger.DOGAL_DONGU, { role: SYSTEM.actorRole, id: null }));
       report.expired++;
-    } catch {
-      // Dİ-6.1.4: sahip aynı anda onay verdiyse geçiş reddedilir; tutarlı son durum korunur.
+    } catch (err) {
+      // Dİ-6.1.4: sahip aynı anda onay verdiyse veya belge onaylandıysa geçiş reddedilir; tutarlı son durum korunur.
       report.skipped++;
+      // Başka bir hata (ör. eksik veritabanı yetkisi) gizlenmez; diğer kasalar işlendikten sonra bildirilir
+      if ((err as { name?: string }).name !== 'TransitionError') failure ??= err;
     }
   }
 
@@ -113,7 +103,7 @@ export async function runDailyScan(deps: SchedulerDeps): Promise<ScanReport> {
     `SELECT v.id, u.email FROM vaults v JOIN users u ON u.id = v.owner_id
      WHERE v.state = 'HAZIR'
        AND u.last_proof_at + make_interval(days => u.interval_days) <= $1
-       AND NOT EXISTS (SELECT 1 FROM liveness_processes p WHERE p.vault_id = v.id AND p.state IN ('SURUYOR', 'SURE_DOLDU'))
+       AND NOT EXISTS (SELECT 1 FROM liveness_processes p WHERE p.vault_id = v.id AND p.state IN ('SURUYOR', 'SURE_DOLDU', 'BELGEYLE_ACILDI'))
        AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.ref = $2 || v.id::text AND o.status = 'BEKLIYOR')`,
     [now, STAGE0_REF],
   );
@@ -130,6 +120,11 @@ export async function runDailyScan(deps: SchedulerDeps): Promise<ScanReport> {
     report.firstReminders++;
   }
 
+  // 4) Karardan veya iptalden 30 gün sonra ölüm belgesinin içeriği silinir; özet ve karar kalır
+  report.purgedDocuments = await withTx(deps.pool, (c) => purgeCertificates(deps, c, now));
+
+  if (failure) throw failure;
+
   return report;
 }
 
@@ -138,9 +133,11 @@ export async function runDailyScan(deps: SchedulerDeps): Promise<ScanReport> {
  * Outbox işçisinin işlemi içinde çağrılır.
  */
 export async function handleStage0Accepted(deps: SchedulerDeps, c: TxClient, vaultId: string, acceptedAt: Date): Promise<void> {
+  // Önce kilit, sonra ayrı sorguyla son yaşam kanıtı: tek sorguda kilit beklenirse sahibin o sırada verdiği
+  // onay eski anlık görüntüden okunur ve süreç yanlışlıkla açılırdı.
+  await c.query(`SELECT id FROM vaults WHERE id = $1 FOR UPDATE`, [vaultId]);
   const { rows } = await c.query<{ state: string; last_proof_at: Date; interval_days: number }>(
-    `SELECT v.state, u.last_proof_at, u.interval_days FROM vaults v JOIN users u ON u.id = v.owner_id
-     WHERE v.id = $1 FOR UPDATE OF v`,
+    `SELECT v.state, u.last_proof_at, u.interval_days FROM vaults v JOIN users u ON u.id = v.owner_id WHERE v.id = $1`,
     [vaultId],
   );
   if (!rows.length) return;
@@ -152,7 +149,7 @@ export async function handleStage0Accepted(deps: SchedulerDeps, c: TxClient, vau
   const ins = await c.query<{ id: string }>(
     `INSERT INTO liveness_processes (vault_id, state, started_at, ends_at)
      VALUES ($1, 'SURUYOR', $2, $3)
-     ON CONFLICT (vault_id) WHERE state IN ('SURUYOR', 'SURE_DOLDU') DO NOTHING RETURNING id`,
+     ON CONFLICT (vault_id) WHERE state IN ('SURUYOR', 'SURE_DOLDU', 'BELGEYLE_ACILDI') DO NOTHING RETURNING id`,
     [vaultId, acceptedAt, addDays(acceptedAt, PROCESS_DAYS)],
   );
   if (!ins.rowCount) return;

@@ -1,8 +1,9 @@
 /**
- * BR-10: kasa ≥ 1 varlık, ≥ 1 AKTİF yetkili mirasçı ve tümü DAĞITILDI güncel sürüm parçalarla HAZIR olur;
+ * BR-10: kasa ≥ 1 varlık, ≥ 1 AKTİF yetkili mirasçı, ≥ 2 güvenilir kişi ve sahibin teslim beyanıyla tümü DAĞITILDI
+ * güncel sürüm parçalarla HAZIR olur;
  * koşul bozulursa geri TASLAK (FR-4.3.6). Kilitli (ONAY SÜRECİNDE / TALEBE AÇIK) kasaya dokunulmaz.
  */
-import { AuditEvent, AuditResult, type Queryable, type StateMachinePort } from '@dm/shared';
+import { AuditEvent, AuditResult, K_MIN, type Queryable, type StateMachinePort } from '@dm/shared';
 import type { Audit } from './audit.js';
 
 export interface ReadinessFacts {
@@ -15,7 +16,7 @@ export interface ReadinessFacts {
 }
 
 export function isReady(f: ReadinessFacts): boolean {
-  return f.assets >= 1 && f.activeHeirs >= 1 && f.n !== null && f.shares === f.n && f.delivered === f.shares;
+  return f.assets >= 1 && f.activeHeirs >= 1 && f.n !== null && f.n >= K_MIN && f.shares === f.n && f.delivered === f.shares;
 }
 
 export async function readinessFacts(db: Queryable, vaultId: string): Promise<ReadinessFacts> {

@@ -10,7 +10,10 @@ import {
   ErrorCode,
   OTP_TTL_MINUTES,
   Role,
+  isPastOrTodayDate,
+  isValidFullName,
   normalizeEmail,
+  normalizeFullName,
   type MeResponse,
   type Queryable,
 } from '@dm/shared';
@@ -25,9 +28,12 @@ import { CONSENT_TEXT } from '../consent.js';
 
 export async function buildMe(db: Queryable, auth: { role: Role; userId: string | null; email: string }): Promise<MeResponse> {
   let consentRequired = false;
+  let profileRequired = false;
   if (auth.role === Role.SAHIP && auth.userId) {
     const { rows } = await db.query<{ v: number | null }>(`SELECT max(version) AS v FROM consents WHERE user_id = $1`, [auth.userId]);
     consentRequired = (rows[0].v ?? 0) < CONSENT_VERSION;
+    const { rows: p } = await db.query<{ missing: boolean }>(`SELECT full_name IS NULL OR birth_date IS NULL AS missing FROM users WHERE id = $1`, [auth.userId]);
+    profileRequired = p[0]?.missing ?? false;
   }
   const { rows: h } = await db.query(`SELECT 1 FROM heirs WHERE email = $1 LIMIT 1`, [auth.email]);
   const { rows: t } = await db.query(`SELECT 1 FROM trustees WHERE email = $1 LIMIT 1`, [auth.email]);
@@ -36,6 +42,7 @@ export async function buildMe(db: Queryable, auth: { role: Role; userId: string 
     email: auth.email,
     userId: auth.userId,
     consentRequired,
+    profileRequired,
     isHeir: auth.role === Role.PORTAL && h.length > 0,
     isTrustee: auth.role === Role.PORTAL && t.length > 0,
   };
@@ -57,6 +64,15 @@ export async function verifyOwnerSecret(deps: AppDeps, db: Queryable, userId: st
   return ok;
 }
 
+/** Ad soyad ve doğum tarihi (ölüm belgesiyle karşılaştırılır) */
+function readProfile(body: { fullName?: unknown; birthDate?: unknown }, now: Date): { fullName: string; birthDate: string } {
+  const fullName = normalizeFullName(String(body.fullName ?? ''));
+  const birthDate = String(body.birthDate ?? '');
+  if (!isValidFullName(fullName)) throw new ApiError(400, ErrorCode.DOGRULAMA_HATASI, 'Ad soyad yalnız harf, boşluk, nokta, kesme işareti ve tire içerebilir.');
+  if (!isPastOrTodayDate(birthDate, now)) throw new ApiError(400, ErrorCode.DOGRULAMA_HATASI, 'Geçerli bir doğum tarihi girin.');
+  return { fullName, birthDate };
+}
+
 export function authRouter(deps: AppDeps): Router {
   const r = Router();
   const { pool, clock, audit, config } = deps;
@@ -73,14 +89,15 @@ export function authRouter(deps: AppDeps): Router {
       // FR-4.1.1 tarayıcıda zaten engellenir; sunucu da rızasız kaydı reddeder
       if (consent !== true || consentVersion !== CONSENT_VERSION) throw new ApiError(400, ErrorCode.RIZA_GEREKLI);
       const email = normalizeEmail(req.body.email);
+      const profile = readProfile(req.body, clock.now());
       const verifierHash = await hashVerifier(authVerifier, config.argon2);
       await withTx(pool, async (c) => {
         const now = clock.now();
         const ins = await c.query<{ id: string }>(
-          `INSERT INTO users (email, role, state, verifier_hash, last_proof_at, created_at)
-           VALUES ($1, 'SAHIP', 'DOGRULAMA_BEKLIYOR', $2, $3, $3)
+          `INSERT INTO users (email, role, state, verifier_hash, last_proof_at, created_at, full_name, birth_date)
+           VALUES ($1, 'SAHIP', 'DOGRULAMA_BEKLIYOR', $2, $3, $3, $4, $5)
            ON CONFLICT (email) DO NOTHING RETURNING id`,
-          [email, verifierHash, now],
+          [email, verifierHash, now, profile.fullName, profile.birthDate],
         );
         // UC-01 A2: e-posta kayıtlıysa yeni hesap oluşmaz, yanıt aynıdır (hesap varlığı sızdırılmaz)
         if (!ins.rowCount) return;
@@ -265,10 +282,21 @@ export function authRouter(deps: AppDeps): Router {
     wrap(async (req, res) => {
       const auth = getAuth(req);
       if (req.body.version !== CONSENT_VERSION) throw new ApiError(400, ErrorCode.RIZA_GEREKLI);
-      await pool.query(
-        `INSERT INTO consents (user_id, version, accepted_at) VALUES ($1, $2, $3) ON CONFLICT (user_id, version) DO NOTHING`,
-        [auth.userId, CONSENT_VERSION, clock.now()],
-      );
+      await withTx(pool, async (c) => {
+        // Eski hesapta ad soyad veya doğum tarihi yoksa bu onayda tamamlanır; dolu kayıt buradan değiştirilemez
+        const { rows } = await c.query<{ missing: boolean }>(
+          `SELECT full_name IS NULL OR birth_date IS NULL AS missing FROM users WHERE id = $1 FOR UPDATE`,
+          [auth.userId],
+        );
+        if (rows[0].missing) {
+          const p = readProfile(req.body, clock.now());
+          await c.query(`UPDATE users SET full_name = $2, birth_date = $3 WHERE id = $1`, [auth.userId, p.fullName, p.birthDate]);
+        }
+        await c.query(
+          `INSERT INTO consents (user_id, version, accepted_at) VALUES ($1, $2, $3) ON CONFLICT (user_id, version) DO NOTHING`,
+          [auth.userId, CONSENT_VERSION, clock.now()],
+        );
+      });
       res.json({ ok: true });
     }),
   );
