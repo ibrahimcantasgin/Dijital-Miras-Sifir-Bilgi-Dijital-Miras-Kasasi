@@ -10,6 +10,7 @@
     "start": "tsx src/server.ts",
     "migrate": "tsx src/migrate.ts",
     "seed:admin": "tsx scripts/seed-admin.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

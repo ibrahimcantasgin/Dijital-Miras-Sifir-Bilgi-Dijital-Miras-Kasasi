@@ -19,8 +19,10 @@
     "dev:web": "npm run dev -w @dm/web",
     "dev:demo": "npm run demo -w @dm/web",
     "seed:admin": "npm run seed:admin -w @dm/api",
+    "seed:demo": "npm run seed:demo -w @dm/api",
     "build:web": "npm run build -w @dm/web",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test -w @dm/api"
   },
   "devDependencies": {
     "@types/node": "20.11.30",

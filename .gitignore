@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 *.log
+# npm run seed:demo çıktısı: deneme parolaları ve parça kartları
+gelistirme/
