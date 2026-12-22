@@ -29,6 +29,13 @@ export const ErrorCode = {
   SUREC_ACIK: 'SUREC_ACIK',
   BOYUT_ASIMI: 'BOYUT_ASIMI',
   SURUM_UYUSMAZ: 'SURUM_UYUSMAZ',
+  TESLIM_BEYANI_GEREKLI: 'TESLIM_BEYANI_GEREKLI',
+  BELGE_GECERSIZ: 'BELGE_GECERSIZ',
+  BELGE_BOYUT_ASIMI: 'BELGE_BOYUT_ASIMI',
+  BASVURU_MEVCUT: 'BASVURU_MEVCUT',
+  BELGE_SURECI_KAPALI: 'BELGE_SURECI_KAPALI',
+  ONAY_KUTULARI_GEREKLI: 'ONAY_KUTULARI_GEREKLI',
+  RET_NEDENI_GEREKLI: 'RET_NEDENI_GEREKLI',
   SUNUCU_HATASI: 'SUNUCU_HATASI',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -60,6 +67,13 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SUREC_ACIK: 'Onay süreci açıkken aralık değiştirilemez.',
   BOYUT_ASIMI: 'Varlık 1 MB sınırını aşıyor.',
   SURUM_UYUSMAZ: 'Kasa anahtar sürümü değişmiş. Sayfayı yenileyip tekrar deneyin.',
+  TESLIM_BEYANI_GEREKLI: 'Parçayı bu kişiye bizzat teslim ettiğinizi onaylayın.',
+  BELGE_GECERSIZ: 'Yalnız PDF belgesi yüklenebilir. Dosyayı kontrol edip tekrar deneyin.',
+  BELGE_BOYUT_ASIMI: 'Belge 5 MB sınırını aşıyor.',
+  BASVURU_MEVCUT: 'Bu kasa için incelenmekte olan bir ölüm belgesi başvurusu zaten var.',
+  BELGE_SURECI_KAPALI: 'Bu kasa için şu anda ölüm belgesi başvurusu yapılamaz.',
+  ONAY_KUTULARI_GEREKLI: 'Onaylamak için barkodun doğrulandığını ve kimliğin eşleştiğini işaretleyin.',
+  RET_NEDENI_GEREKLI: 'Başvuruyu reddetmek için neden yazın.',
   SUNUCU_HATASI: 'Beklenmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyin.',
 };
 

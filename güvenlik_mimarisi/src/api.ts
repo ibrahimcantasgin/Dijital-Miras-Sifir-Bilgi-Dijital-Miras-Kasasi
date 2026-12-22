@@ -3,7 +3,7 @@
  * Tüm ikili/şifreli alanlar Base64 metin olarak taşınır (Tablo 3.2).
  * Sunucu hiçbir alanda düz içerik, parola, kasa anahtarı veya parça değeri görmez (Tablo 2.3).
  */
-import type { ClaimState, GrantState, ProcessState, Role, ShareState, VaultState } from './states.js';
+import type { CertificateState, ClaimState, GrantState, ProcessState, ProcessTrigger, Role, ShareState, VaultState } from './states.js';
 import type { AuditEvent, AuditResult } from './events.js';
 
 export type B64 = string;
@@ -14,6 +14,10 @@ export interface RegisterRequest {
   email: string;
   /** Tarayıcıda ana paroladan türetilen giriş doğrulayıcısı; ana parola sunucuya gitmez (FR-4.1.3) */
   authVerifier: B64;
+  /** Ölüm belgesindeki kimlikle karşılaştırma için; sunucuda düz saklanır */
+  fullName: string;
+  /** YYYY-AA-GG */
+  birthDate: string;
   consentVersion: number;
   consent: true;
 }
@@ -37,12 +41,20 @@ export interface MeResponse {
   userId: string | null;
   /** Dİ-6.1.6: yeni aydınlatma metni sürümü onay bekliyor */
   consentRequired: boolean;
+  /** Eski sahip hesabında ad soyad veya doğum tarihi yok; aydınlatma onayında istenir */
+  profileRequired: boolean;
   isHeir: boolean;
   isTrustee: boolean;
 }
 export interface ConsentResponse {
   version: number;
   text: string;
+}
+export interface RenewConsentRequest {
+  version: number;
+  /** profileRequired ise zorunlu */
+  fullName?: string;
+  birthDate?: string;
 }
 export interface OkResponse {
   ok: true;
@@ -81,11 +93,15 @@ export interface ShareDto {
   state: ShareState;
   trusteeEmail: string;
   trusteeNameEnc: B64;
+  /** Düz ad ve telefon: kasa açıldığında mirasçılara iletilir. Eski kayıtta ad null olabilir. */
+  trusteeFullName: string | null;
+  trusteePhone: string | null;
   commitment: string;
 }
 export interface ProcessDto {
   id: string;
   state: ProcessState;
+  trigger: ProcessTrigger;
   startedAt: IsoDate;
   endsAt: IsoDate;
   stagesSent: number[];
@@ -114,6 +130,9 @@ export interface AddHeirRequest {
   nameEnc: B64;
 }
 
+/** Mirasçıyı düzenle: e-posta veya şifreli ad */
+export type UpdateHeirRequest = AddHeirRequest;
+
 // ---------- Eşik ve parçalar (UC-06) ----------
 export interface ThresholdRequest {
   k: number;
@@ -123,8 +142,14 @@ export interface TrusteeShareInput {
   index: number;
   email: string;
   nameEnc: B64;
+  fullName: string;
+  phone?: string | null;
   /** Parçanın SHA-256 taahhüt özeti (onaltılık); parça değeri sunucuya gitmez (FR-4.4.4, FR-4.4.5) */
   commitment: string;
+}
+/** Sahibin "parçayı bu kişiye bizzat teslim ettim" beyanı */
+export interface DeliverShareRequest {
+  handedOver: true;
 }
 export interface DistributeSharesRequest {
   keyVersion: number;
@@ -148,6 +173,8 @@ export interface LivenessVaultStatus {
   shortId: string;
   state: VaultState;
   process: ProcessDto | null;
+  /** İncelenen veya kasayı açmış ölüm belgesi başvurusu */
+  certificate: { id: string; state: CertificateState; createdAt: IsoDate } | null;
 }
 export interface LivenessStatus {
   intervalDays: number;
@@ -170,6 +197,19 @@ export interface ChangePasswordRequest {
 }
 
 // ---------- Mirasçı portalı ve talepler (UC-09, UC-10, UC-11) ----------
+export interface PortalCertificate {
+  id: string;
+  state: CertificateState;
+  createdAt: IsoDate;
+  decidedAt: IsoDate | null;
+  rejectReason: string | null;
+}
+export interface TrusteeContact {
+  /** Eski kayıtta ad yoksa null; yalnız e-posta gösterilir */
+  fullName: string | null;
+  email: string;
+  phone: string | null;
+}
 export interface PortalHeirVault {
   vaultId: string;
   shortId: string;
@@ -177,7 +217,49 @@ export interface PortalHeirVault {
   vaultState: VaultState;
   grant: GrantState;
   claim: { id: string; state: ClaimState; count: number; k: number } | null;
+  /** Bu mirasçının son ölüm belgesi başvurusu */
+  certificate: PortalCertificate | null;
+  /** Yalnız kasa TALEBE AÇIK ve yetki AKTİF iken dolu */
+  trustees: TrusteeContact[];
 }
+
+// ---------- Ölüm belgesi (UC-13, UC-14) ----------
+export interface DeathCertificateRequest {
+  barcode: string;
+  /** YYYY-AA-GG; gelecekte olamaz */
+  deathDate: string;
+  /** PDF, Base64 */
+  document: B64;
+  confirmed: true;
+}
+export interface AdminCertificateItem {
+  id: string;
+  vaultShortId: string;
+  ownerEmail: string;
+  state: CertificateState;
+  createdAt: IsoDate;
+  decidedAt: IsoDate | null;
+}
+export interface AdminCertificateDetail extends AdminCertificateItem {
+  vaultState: VaultState;
+  ownerFullName: string | null;
+  ownerBirthDate: string | null;
+  /** Mirasçı sonradan silindiyse null */
+  heirEmail: string | null;
+  barcode: string;
+  deathDate: string;
+  docSha256: string;
+  /** Saklama süresi dolunca belge içeriği silinir */
+  documentAvailable: boolean;
+  rejectReason: string | null;
+}
+export interface CertificateDecisionRequest {
+  decision: 'ONAYLA' | 'REDDET';
+  barcodeVerified?: boolean;
+  identityMatched?: boolean;
+  reason?: string;
+}
+
 export interface PortalTrusteeClaim {
   claimId: string;
   vaultId: string;

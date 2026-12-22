@@ -40,7 +40,11 @@ export const AUDIT_PAGE_SIZE = 50;
 export const SMTP_RETRY_MINUTES = [5, 15, 60] as const;
 
 /** Dİ-6.1.6: güncel aydınlatma metni sürümü */
-export const CONSENT_VERSION = 1;
+export const CONSENT_VERSION = 2;
+
+/** UC-13: ölüm belgesi PDF sınırı (bayt) ve karardan/iptalden sonra saklama süresi (gün) */
+export const MAX_CERT_BYTES = 5 * 1024 * 1024;
+export const CERT_RETENTION_DAYS = 30;
 
 /** Varlık türleri (Şekil 3.1) */
 export const ASSET_TYPES = ['HESAP', 'KRIPTO', 'BELGE', 'NOT'] as const;
@@ -57,6 +61,35 @@ export function normalizeEmail(email: string): string {
 /** BR-03 / FR-4.4.1 */
 export function isValidThreshold(k: number, n: number): boolean {
   return Number.isInteger(k) && Number.isInteger(n) && k >= K_MIN && k <= n && n <= N_MAX;
+}
+
+/**
+ * Ad soyad: harf, boşluk, nokta, kesme ve tire. Ad e-postalarda gösterildiği için bağlantı veya biçim işareti
+ * oluşturabilecek karakterler kabul edilmez.
+ */
+export function normalizeFullName(name: string): string {
+  return name.normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+export function isValidFullName(name: string): boolean {
+  return name.length >= 2 && name.length <= 100 && /^\p{L}[\p{L}\p{M}'’. -]*$/u.test(name);
+}
+/** Telefon: rakam, boşluk, +, parantez ve tire; 7–20 karakter */
+export function isValidPhone(phone: string): boolean {
+  return /^\+?[0-9() -]{7,20}$/.test(phone) && phone.replace(/\D/g, '').length >= 7;
+}
+/** Barkod: harf, rakam ve tire */
+export function isValidBarcode(code: string): boolean {
+  return /^[A-Za-z0-9-]{6,40}$/.test(code);
+}
+/** Türkiye saatine göre bugünün tarihi (YYYY-AA-GG) */
+export function todayTr(now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+/** Gerçek bir takvim günü ve gelecekte değil. Biçim YYYY-AA-GG; metin karşılaştırması tarih sırasını korur. */
+export function isPastOrTodayDate(d: string, now: Date): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < '1900-01-01') return false;
+  const p = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(p.getTime()) && p.toISOString().slice(0, 10) === d && d <= todayTr(now);
 }
 
 /** Kasa kısa kimliği: UUID'nin ilk 8 onaltılık karakteri, büyük harf. Parça kartında görünür (FR-4.4.6). */

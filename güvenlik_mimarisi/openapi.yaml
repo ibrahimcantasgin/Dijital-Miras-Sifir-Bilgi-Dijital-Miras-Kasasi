@@ -178,6 +178,8 @@ paths:
               additionalProperties: false
               properties:
                 version: { type: integer, minimum: 1 }
+                fullName: { $ref: '#/components/schemas/FullName' }
+                birthDate: { type: string, format: date }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
         '400': { $ref: '#/components/responses/Error' }
@@ -302,6 +304,37 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
 
+  /vaults/{id}/heirs/{hid}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: hid
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Kasa]
+      summary: Mirasçıyı düzenle; kilitli kasada 409
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddHeirRequest' }
+      responses:
+        '200':
+          description: Mirasçı
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeirDto' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Kasa]
+      summary: Mirasçıyı sil; kilitli kasada 409
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
   /vaults/{id}/heirs/{hid}/grant:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -381,8 +414,18 @@ paths:
         schema: { type: integer, minimum: 1, maximum: 10 }
     post:
       tags: [Parça]
-      summary: Parça kartını "Teslim edildi" işaretle
+      summary: Parça kartını "Teslim edildi" işaretle; bizzat teslim beyanı zorunludur (yoksa 422)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                handedOver: { type: boolean }
       responses:
+        '422': { $ref: '#/components/responses/Error' }
         '200':
           description: Kasa ayrıntısı
           content:
@@ -467,6 +510,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PortalOverview' }
+
+  /portal/vaults/{id}/death-certificate:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Portal]
+      summary: Ölüm belgesi sun (UC-13). Gövde sınırı bu uca özeldir; PDF en çok 5 MB
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeathCertificateRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 
   /claims:
     post:
@@ -558,6 +619,70 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ClaimDto' }
         '403': { $ref: '#/components/responses/Error' }
+
+  /admin/death-certificates:
+    get:
+      tags: [Yönetici]
+      summary: Ölüm belgesi başvuruları (UC-14); incelemedekiler önce
+      responses:
+        '200':
+          description: Başvurular
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/AdminCertificateItem' } }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /admin/death-certificates/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Yönetici]
+      summary: Başvuru ayrıntısı
+      responses:
+        '200':
+          description: Başvuru
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCertificateDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/death-certificates/{id}/document:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Yönetici]
+      summary: Belgeyi indir; her açılış denetime yazılır
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/death-certificates/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Yönetici]
+      summary: Başvuruyu onayla veya reddet (UC-14)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CertificateDecisionRequest' }
+      responses:
+        '200':
+          description: Başvuru
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCertificateDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 
   /admin/audit:
     get:
@@ -669,6 +794,10 @@ components:
       type: string
       format: email
       maxLength: 254
+    FullName:
+      type: string
+      minLength: 2
+      maxLength: 100
     Commitment:
       type: string
       pattern: '^[0-9a-f]{64}$'
@@ -692,9 +821,11 @@ components:
         text: { type: string }
     RegisterRequest:
       type: object
-      required: [email, authVerifier, consentVersion, consent]
+      required: [email, authVerifier, fullName, birthDate, consentVersion, consent]
       additionalProperties: false
       properties:
+        fullName: { $ref: '#/components/schemas/FullName' }
+        birthDate: { type: string, format: date }
         email: { $ref: '#/components/schemas/Email' }
         authVerifier: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 40, maxLength: 64 }
         consentVersion: { type: integer, minimum: 1 }
@@ -727,12 +858,13 @@ components:
         code: { type: string, pattern: '^[0-9]{6}$' }
     MeResponse:
       type: object
-      required: [role, email, userId, consentRequired, isHeir, isTrustee]
+      required: [role, email, userId, consentRequired, profileRequired, isHeir, isTrustee]
       properties:
         role: { type: string, enum: [SAHIP, YONETICI, PORTAL] }
         email: { type: string }
         userId: { type: string, nullable: true }
         consentRequired: { type: boolean }
+        profileRequired: { type: boolean }
         isHeir: { type: boolean }
         isTrustee: { type: boolean }
     ChangePasswordRequest:
@@ -785,20 +917,23 @@ components:
         grant: { type: string, enum: [YOK, AKTIF, GERI_ALINDI] }
     ShareDto:
       type: object
-      required: [index, keyVersion, state, trusteeEmail, trusteeNameEnc, commitment]
+      required: [index, keyVersion, state, trusteeEmail, trusteeNameEnc, trusteeFullName, trusteePhone, commitment]
       properties:
         index: { type: integer }
         keyVersion: { type: integer }
         state: { type: string, enum: [DAGITIM_BEKLIYOR, DAGITILDI, GECERSIZ] }
         trusteeEmail: { type: string }
         trusteeNameEnc: { type: string }
+        trusteeFullName: { type: string, nullable: true }
+        trusteePhone: { type: string, nullable: true }
         commitment: { type: string }
     ProcessDto:
       type: object
-      required: [id, state, startedAt, endsAt, stagesSent]
+      required: [id, state, trigger, startedAt, endsAt, stagesSent]
       properties:
         id: { type: string, format: uuid }
-        state: { type: string, enum: [SURUYOR, SURE_DOLDU, SAHIP_IPTAL] }
+        state: { type: string, enum: [SURUYOR, SURE_DOLDU, BELGEYLE_ACILDI, SAHIP_IPTAL] }
+        trigger: { type: string, enum: [DOGAL_DONGU, OLUM_BELGESI] }
         startedAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
         stagesSent: { type: array, items: { type: integer } }
@@ -847,9 +982,11 @@ components:
         n: { type: integer }
     TrusteeShareInput:
       type: object
-      required: [index, email, nameEnc, commitment]
+      required: [index, email, nameEnc, fullName, commitment]
       additionalProperties: false
       properties:
+        fullName: { $ref: '#/components/schemas/FullName' }
+        phone: { type: string, nullable: true, maxLength: 21 }
         index: { type: integer, minimum: 1, maximum: 10 }
         email: { $ref: '#/components/schemas/Email' }
         nameEnc: { allOf: [{ $ref: '#/components/schemas/B64' }], minLength: 4, maxLength: 2000 }
@@ -903,11 +1040,19 @@ components:
           items: { $ref: '#/components/schemas/TrusteeShareInput' }
     LivenessVaultStatus:
       type: object
-      required: [vaultId, shortId, state, process]
+      required: [vaultId, shortId, state, process, certificate]
       properties:
         vaultId: { type: string, format: uuid }
         shortId: { type: string }
         state: { type: string }
+        certificate:
+          type: object
+          nullable: true
+          required: [id, state, createdAt]
+          properties:
+            id: { type: string, format: uuid }
+            state: { type: string }
+            createdAt: { type: string, format: date-time }
         process:
           type: object
           nullable: true
@@ -941,13 +1086,32 @@ components:
           type: array
           items:
             type: object
-            required: [vaultId, shortId, ownerEmail, vaultState, grant, claim]
+            required: [vaultId, shortId, ownerEmail, vaultState, grant, claim, certificate, trustees]
             properties:
               vaultId: { type: string, format: uuid }
               shortId: { type: string }
               ownerEmail: { type: string }
               vaultState: { type: string }
               grant: { type: string }
+              certificate:
+                type: object
+                nullable: true
+                required: [id, state, createdAt, decidedAt, rejectReason]
+                properties:
+                  id: { type: string, format: uuid }
+                  state: { type: string, enum: [INCELEMEDE, ONAYLANDI, REDDEDILDI, IPTAL] }
+                  createdAt: { type: string, format: date-time }
+                  decidedAt: { type: string, format: date-time, nullable: true }
+                  rejectReason: { type: string, nullable: true }
+              trustees:
+                type: array
+                items:
+                  type: object
+                  required: [fullName, email, phone]
+                  properties:
+                    fullName: { type: string, nullable: true }
+                    email: { type: string }
+                    phone: { type: string, nullable: true }
               claim:
                 type: object
                 nullable: true
@@ -974,6 +1138,50 @@ components:
               indices: { type: array, items: { type: integer } }
               submittedIndices: { type: array, items: { type: integer } }
               publicKey: { type: string }
+    DeathCertificateRequest:
+      type: object
+      required: [barcode, deathDate, document, confirmed]
+      additionalProperties: false
+      properties:
+        barcode: { type: string, minLength: 6, maxLength: 40 }
+        deathDate: { type: string, format: date }
+        # 5 MB PDF Base64 ile ~6,99 milyon karakter; kesin bayt sınırı sunucuda denetlenir (413)
+        document: { type: string, minLength: 1 }
+        confirmed: { type: boolean, enum: [true] }
+    AdminCertificateItem:
+      type: object
+      required: [id, vaultShortId, ownerEmail, state, createdAt, decidedAt]
+      properties:
+        id: { type: string, format: uuid }
+        vaultShortId: { type: string }
+        ownerEmail: { type: string }
+        state: { type: string, enum: [INCELEMEDE, ONAYLANDI, REDDEDILDI, IPTAL] }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time, nullable: true }
+    AdminCertificateDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminCertificateItem'
+        - type: object
+          required: [vaultState, ownerFullName, ownerBirthDate, heirEmail, barcode, deathDate, docSha256, documentAvailable, rejectReason]
+          properties:
+            vaultState: { type: string }
+            ownerFullName: { type: string, nullable: true }
+            ownerBirthDate: { type: string, format: date, nullable: true }
+            heirEmail: { type: string, nullable: true }
+            barcode: { type: string }
+            deathDate: { type: string, format: date }
+            docSha256: { type: string }
+            documentAvailable: { type: boolean }
+            rejectReason: { type: string, nullable: true }
+    CertificateDecisionRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [ONAYLA, REDDET] }
+        barcodeVerified: { type: boolean }
+        identityMatched: { type: boolean }
+        reason: { type: string, maxLength: 500 }
     CreateClaimRequest:
       type: object
       required: [vaultId, publicKey, wrappedPrivateKey]

@@ -7,17 +7,23 @@
  *  - clock.now():             Berkay yazar. Testlerde ileri sarılabilen saat.
  */
 import type { AuditEvent, AuditResult, EmailTemplate } from './events.js';
+import type { ProcessTrigger } from './states.js';
 
 /** pg.Pool ve pg.PoolClient ile uyumlu en küçük sorgu arayüzü */
 export interface Queryable {
   query<R = any>(text: string, params?: unknown[]): Promise<{ rows: R[]; rowCount: number | null }>;
 }
 
-export type StateEntity = 'vault' | 'process' | 'grant' | 'share' | 'claim';
+export type StateEntity = 'vault' | 'process' | 'grant' | 'share' | 'claim' | 'certificate';
+
+export interface TransitionOptions {
+  /** HAZIR → TALEBE_ACIK yalnız ölüm belgesi onayından geçerlidir */
+  via?: ProcessTrigger;
+}
 
 export interface StateMachinePort {
   /** Satırı FOR UPDATE ile kilitler, geçişin izinli olduğunu denetler ve uygular. İzinsizse hata fırlatır. */
-  transition(db: Queryable, entity: StateEntity, id: string, to: string): Promise<{ from: string; to: string }>;
+  transition(db: Queryable, entity: StateEntity, id: string, to: string, opts?: TransitionOptions): Promise<{ from: string; to: string }>;
 }
 
 export interface AuditEntry {
