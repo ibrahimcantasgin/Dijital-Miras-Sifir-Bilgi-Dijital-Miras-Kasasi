@@ -1,10 +1,10 @@
 /**
  * Kasa, varlık, mirasçı, yetki, eşik ve parça uçları (UC-02…UC-06).
  * BR-01: bu kayıtları yalnız kasanın sahibi belirler; başka kullanıcıya 403 (FR-4.3.4, NFR-5.2.3).
- * BR-09: kasa ONAY SÜRECİNDE veya TALEBE AÇIK iken (kilitli) değişiklik isteği 409.
+ * BR-09: kasa TALEBE AÇIK iken (kilitli) değişiklik isteği 409.
  */
 import { Router } from 'express';
-import { cancelCertificates } from '@dm/background';
+import { cancelCertificates, resumeCounter } from '@dm/background';
 import {
   AuditEvent,
   AuditResult,
@@ -34,6 +34,7 @@ import { ApiError, wrap } from '../errors.js';
 import { b64, fromB64, isUniqueViolation, withTx } from '../db.js';
 import { getAuth, requireRole } from '../auth/session.js';
 import { reevaluateReadiness } from '../readiness.js';
+import { RELEASE_KEY_BYTES } from '../releaseKey.js';
 
 interface VaultRow {
   id: string;
@@ -44,6 +45,7 @@ interface VaultRow {
   key_version: number;
   k: number | null;
   n: number | null;
+  release_key: Buffer | null;
   created_at: Date;
 }
 
@@ -69,6 +71,7 @@ function toSummary(r: SummaryRow): VaultSummary {
     assetCount: r.asset_count,
     activeHeirCount: r.active_heir_count,
     deliveredShareCount: r.delivered_share_count,
+    releaseReady: r.release_key !== null,
     createdAt: new Date(r.created_at).toISOString(),
   };
 }
@@ -78,13 +81,28 @@ export async function vaultSummary(db: Queryable, vaultId: string): Promise<Vaul
   return toSummary(rows[0]);
 }
 
+interface HeirRow {
+  id: string;
+  email: string;
+  name_enc: Buffer;
+  grant: HeirDto['grant'];
+}
+const HEIR_SQL = `SELECT h.id, h.email, h.name_enc, g.state AS grant FROM heirs h JOIN grants g ON g.heir_id = h.id`;
+const toHeir = (h: HeirRow): HeirDto => ({
+  id: h.id,
+  email: h.email,
+  nameEnc: b64(h.name_enc),
+  grant: h.grant,
+});
+async function heirById(db: Queryable, vaultId: string, heirId: string): Promise<HeirRow> {
+  const { rows } = await db.query<HeirRow>(`${HEIR_SQL} WHERE h.id = $1 AND h.vault_id = $2`, [heirId, vaultId]);
+  if (!rows.length) throw new ApiError(403, ErrorCode.YETKI_YOK);
+  return rows[0];
+}
+
 export async function vaultDetail(db: Queryable, vaultId: string): Promise<VaultDetail> {
   const summary = await vaultSummary(db, vaultId);
-  const { rows: heirs } = await db.query<{ id: string; email: string; name_enc: Buffer; grant: HeirDto['grant'] }>(
-    `SELECT h.id, h.email, h.name_enc, g.state AS grant FROM heirs h JOIN grants g ON g.heir_id = h.id
-     WHERE h.vault_id = $1 ORDER BY h.created_at`,
-    [vaultId],
-  );
+  const { rows: heirs } = await db.query<HeirRow>(`${HEIR_SQL} WHERE h.vault_id = $1 ORDER BY h.created_at`, [vaultId]);
   const { rows: shares } = await db.query<{
     idx: number;
     key_version: number;
@@ -100,26 +118,16 @@ export async function vaultDetail(db: Queryable, vaultId: string): Promise<Vault
      WHERE s.vault_id = $1 AND s.key_version = $2 ORDER BY s.idx`,
     [vaultId, summary.keyVersion],
   );
-  const { rows: procs } = await db.query<{ id: string; state: ProcessDto['state']; trigger: ProcessDto['trigger']; started_at: Date; ends_at: Date }>(
-    `SELECT id, state, trigger, started_at, ends_at FROM liveness_processes WHERE vault_id = $1 AND state = ANY($2::text[])`,
+  const { rows: procs } = await db.query<{ id: string; state: ProcessDto['state']; trigger: ProcessDto['trigger']; opened_at: Date }>(
+    `SELECT id, state, trigger, opened_at FROM liveness_processes WHERE vault_id = $1 AND state = ANY($2::text[])`,
     [vaultId, OPEN_PROCESS_STATES],
   );
-  let process: ProcessDto | null = null;
-  if (procs.length) {
-    const p = procs[0];
-    const { rows: rems } = await db.query<{ stage: number }>(`SELECT stage FROM reminders WHERE process_id = $1 ORDER BY stage`, [p.id]);
-    process = {
-      id: p.id,
-      state: p.state,
-      trigger: p.trigger,
-      startedAt: new Date(p.started_at).toISOString(),
-      endsAt: new Date(p.ends_at).toISOString(),
-      stagesSent: rems.map((r) => r.stage),
-    };
-  }
+  const process: ProcessDto | null = procs.length
+    ? { id: procs[0].id, state: procs[0].state, trigger: procs[0].trigger, openedAt: new Date(procs[0].opened_at).toISOString() }
+    : null;
   return {
     ...summary,
-    heirs: heirs.map((h) => ({ id: h.id, email: h.email, nameEnc: b64(h.name_enc), grant: h.grant })),
+    heirs: heirs.map(toHeir),
     shares: shares.map((s) => ({
       index: s.idx,
       keyVersion: s.key_version,
@@ -154,6 +162,13 @@ async function ownedVault(deps: AppDeps, db: Queryable, vaultId: string, userId:
 
 function assertUnlocked(v: VaultRow) {
   if ((LOCKED_VAULT_STATES as string[]).includes(v.state)) throw new ApiError(409, ErrorCode.KASA_KILITLI);
+}
+
+/** Kasa anahtarının açılış anahtarıyla şifreli kopyası (belge yolu) */
+function readReleaseKey(value: unknown): Buffer {
+  const buf = fromB64(String(value ?? ''));
+  if (buf.length !== RELEASE_KEY_BYTES) throw new ApiError(400, ErrorCode.DOGRULAMA_HATASI, 'Açılış anahtarı kopyası geçersiz.');
+  return buf;
 }
 
 /** Parça listesinin biçim denetimi: N kişi, indeksler 1..N, e-postalar benzersiz, 2 ≤ K ≤ N ≤ 10 */
@@ -215,14 +230,39 @@ export function vaultsRouter(deps: AppDeps): Router {
       const id = await withTx(pool, async (c) => {
         const now = clock.now();
         const { rows } = await c.query<{ id: string }>(
-          `INSERT INTO vaults (owner_id, name_enc, wrapped_key, state, key_version, created_at, updated_at)
-           VALUES ($1, $2, $3, 'TASLAK', 1, $4, $4) RETURNING id`,
-          [auth.userId, fromB64(req.body.nameEnc), fromB64(req.body.wrappedKey), now],
+          `INSERT INTO vaults (owner_id, name_enc, wrapped_key, state, key_version, created_at, updated_at, release_key)
+           VALUES ($1, $2, $3, 'TASLAK', 1, $4, $4, $5) RETURNING id`,
+          [auth.userId, fromB64(req.body.nameEnc), fromB64(req.body.wrappedKey), now, readReleaseKey(req.body.releaseKey)],
         );
         await audit(c, { event: AuditEvent.KASA_OLUSTURMA, actorRole: Role.SAHIP, actorId: auth.userId, vaultId: rows[0].id, result: AuditResult.BASARILI });
         return rows[0].id;
       });
       res.status(201).json(await vaultSummary(pool, id));
+    }),
+  );
+
+  // Belge yolu: tarayıcı kasa anahtarının kopyasını bu açık anahtarla şifreler
+  r.get(
+    '/release-key',
+    owner,
+    wrap(async (_req, res) => {
+      res.json({ publicKey: await deps.releaseKeys.publicKey() });
+    }),
+  );
+
+  // Eski sürümde oluşturulmuş kasaya, sahip girince tarayıcısı eksik kopyayı ekler
+  r.put(
+    '/vaults/:id/release-key',
+    owner,
+    wrap(async (req, res) => {
+      const auth = getAuth(req);
+      await withTx(pool, async (c) => {
+        const v = await ownedVault(deps, c, req.params.id, auth.userId!, true);
+        assertUnlocked(v);
+        if (req.body.keyVersion !== v.key_version) throw new ApiError(409, ErrorCode.SURUM_UYUSMAZ);
+        await c.query(`UPDATE vaults SET release_key = $2 WHERE id = $1`, [v.id, readReleaseKey(req.body.releaseKey)]);
+      });
+      res.json({ ok: true });
     }),
   );
 
@@ -309,21 +349,19 @@ export function vaultsRouter(deps: AppDeps): Router {
         // FR-4.3.3 / Dİ-6.1.8: içeriksiz bilgilendirme; kimin ve hangi amaçla kaydettiği + aydınlatma bağlantısı
         await deps.enqueueEmail(c, EmailTemplate.MIRASCI_BILGILENDIRME, email, { ownerEmail: auth.email, vaultShortId: vaultShortId(v.id) });
         await audit(c, { event: AuditEvent.MIRASCI_EKLEME, actorRole: Role.SAHIP, actorId: auth.userId, vaultId: v.id, result: AuditResult.BASARILI });
-        return { id, email, nameEnc: req.body.nameEnc, grant: 'YOK' } as HeirDto;
+        return toHeir(await heirById(c, v.id, id));
       });
       res.status(201).json(heir);
     }),
   );
 
-  /** Mirasçı silinir, e-postası değişir veya yetkisi alınırsa incelemedeki başvurusu düşer */
-  async function cancelHeirCertificate(c: Queryable, vaultId: string, heirId: string, userId: string) {
-    const { rows } = await c.query(`SELECT 1 FROM death_certificates WHERE vault_id = $1 AND heir_id = $2 AND state = 'INCELEMEDE'`, [vaultId, heirId]);
-    if (!rows.length) return;
-    // Kasa başına tek İNCELEMEDE başvuru olabildiği için kasa kapsamı yeterlidir
-    await cancelCertificates({ stateMachine: sm, audit }, c, { vaultId, states: ['INCELEMEDE'], now: clock.now(), actorRole: Role.SAHIP, actorId: userId });
+  /** Mirasçı silinir, e-postası değişir veya yetkisi alınırsa incelemedeki başvurusu düşer ve sayaç sürer */
+  async function cancelHeirCertificate(c: Queryable, heirId: string, userId: string) {
+    const now = clock.now();
+    const n = await cancelCertificates({ stateMachine: sm, audit }, c, { ownerId: userId, heirId, states: ['INCELEMEDE'], now, actorRole: Role.SAHIP, actorId: userId });
+    if (n) await resumeCounter({ audit }, c, userId, now);
   }
 
-  // Mirasçı düzenle: ad ve e-posta. Yetki durumu korunur; e-posta değişirse yeni adrese bilgilendirme gider.
   r.put(
     '/vaults/:id/heirs/:hid',
     owner,
@@ -333,12 +371,7 @@ export function vaultsRouter(deps: AppDeps): Router {
       const heir = await withTx(pool, async (c) => {
         const v = await ownedVault(deps, c, req.params.id, auth.userId!, true);
         assertUnlocked(v);
-        const { rows } = await c.query<{ id: string; email: string; grant: HeirDto['grant'] }>(
-          `SELECT h.id, h.email, g.state AS grant FROM heirs h JOIN grants g ON g.heir_id = h.id WHERE h.id = $1 AND h.vault_id = $2`,
-          [req.params.hid, v.id],
-        );
-        if (!rows.length) throw new ApiError(403, ErrorCode.YETKI_YOK);
-        const h = rows[0];
+        const h = await heirById(c, v.id, req.params.hid);
         try {
           await c.query(`UPDATE heirs SET email = $2, name_enc = $3 WHERE id = $1`, [h.id, email, fromB64(req.body.nameEnc)]);
         } catch (err) {
@@ -346,11 +379,11 @@ export function vaultsRouter(deps: AppDeps): Router {
           throw err;
         }
         if (h.email !== email) {
-          await cancelHeirCertificate(c, v.id, h.id, auth.userId!);
+          await cancelHeirCertificate(c, h.id, auth.userId!);
           await deps.enqueueEmail(c, EmailTemplate.MIRASCI_BILGILENDIRME, email, { ownerEmail: auth.email, vaultShortId: vaultShortId(v.id) });
         }
         await audit(c, { event: AuditEvent.MIRASCI_DUZENLEME, actorRole: Role.SAHIP, actorId: auth.userId, vaultId: v.id, result: AuditResult.BASARILI });
-        return { id: h.id, email, nameEnc: req.body.nameEnc, grant: h.grant } as HeirDto;
+        return toHeir(await heirById(c, v.id, h.id));
       });
       res.json(heir);
     }),
@@ -365,10 +398,9 @@ export function vaultsRouter(deps: AppDeps): Router {
       await withTx(pool, async (c) => {
         const v = await ownedVault(deps, c, req.params.id, auth.userId!, true);
         assertUnlocked(v);
-        const { rows } = await c.query<{ id: string }>(`SELECT id FROM heirs WHERE id = $1 AND vault_id = $2`, [req.params.hid, v.id]);
-        if (!rows.length) throw new ApiError(403, ErrorCode.YETKI_YOK);
-        await cancelHeirCertificate(c, v.id, rows[0].id, auth.userId!);
-        await c.query(`DELETE FROM heirs WHERE id = $1`, [rows[0].id]);
+        const h = await heirById(c, v.id, req.params.hid);
+        await cancelHeirCertificate(c, h.id, auth.userId!);
+        await c.query(`DELETE FROM heirs WHERE id = $1`, [h.id]);
         await audit(c, { event: AuditEvent.MIRASCI_SILME, actorRole: Role.SAHIP, actorId: auth.userId, vaultId: v.id, result: AuditResult.BASARILI });
         await reevaluateReadiness(c, sm, audit, v.id, actor(auth.userId!));
       });
@@ -383,16 +415,14 @@ export function vaultsRouter(deps: AppDeps): Router {
       const heir = await withTx(pool, async (c) => {
         const v = await ownedVault(deps, c, req.params.id, auth.userId!, true);
         assertUnlocked(v);
-        const { rows } = await c.query<{ id: string; email: string; name_enc: Buffer }>(
-          `SELECT id, email, name_enc FROM heirs WHERE id = $1 AND vault_id = $2`,
-          [req.params.hid, v.id],
-        );
-        if (!rows.length) throw new ApiError(403, ErrorCode.YETKI_YOK);
-        await sm.transition(c, 'grant', rows[0].id, to);
-        if (to === 'GERI_ALINDI') await cancelHeirCertificate(c, v.id, rows[0].id, auth.userId!);
+        const h = await heirById(c, v.id, req.params.hid);
+        await sm.transition(c, 'grant', h.id, to);
+        if (to === 'GERI_ALINDI') {
+          await cancelHeirCertificate(c, h.id, auth.userId!);
+        }
         await audit(c, { event: AuditEvent.YETKI_DEGISIKLIGI, actorRole: Role.SAHIP, actorId: auth.userId, vaultId: v.id, result: AuditResult.BASARILI });
         await reevaluateReadiness(c, sm, audit, v.id, actor(auth.userId!));
-        return { id: rows[0].id, email: rows[0].email, nameEnc: b64(rows[0].name_enc), grant: to } as HeirDto;
+        return toHeir(await heirById(c, v.id, h.id));
       });
       res.json(heir);
     });
@@ -495,6 +525,7 @@ export function vaultsRouter(deps: AppDeps): Router {
         nameEnc: string;
         k: number;
         assets: { id: string; iv: string; blob: string }[];
+        releaseKey: string;
         heirs: { id: string; nameEnc: string }[];
         trustees: TrusteeShareInput[];
       };
@@ -514,8 +545,8 @@ export function vaultsRouter(deps: AppDeps): Router {
         }
         const now = clock.now();
         await c.query(
-          `UPDATE vaults SET wrapped_key = $2, name_enc = $3, key_version = $4, k = $5, n = $6, updated_at = $7 WHERE id = $1`,
-          [v.id, fromB64(body.wrappedKey), fromB64(body.nameEnc), body.newKeyVersion, body.k, body.trustees.length, now],
+          `UPDATE vaults SET wrapped_key = $2, name_enc = $3, key_version = $4, k = $5, n = $6, updated_at = $7, release_key = $8 WHERE id = $1`,
+          [v.id, fromB64(body.wrappedKey), fromB64(body.nameEnc), body.newKeyVersion, body.k, body.trustees.length, now, readReleaseKey(body.releaseKey)],
         );
         for (const a of body.assets) {
           await c.query(`UPDATE assets SET iv = $2, blob = $3, key_version = $4 WHERE id = $1`, [a.id, fromB64(a.iv), fromB64(a.blob), body.newKeyVersion]);

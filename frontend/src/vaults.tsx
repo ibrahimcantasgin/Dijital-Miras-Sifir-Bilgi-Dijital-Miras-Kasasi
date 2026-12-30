@@ -4,13 +4,18 @@
  * (yalnız bellekte; birden çok kasa varsa sayfa başlığındaki seçiciyle değiştirilir).
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { openText, sealText } from '@dm/crypto';
-import { K_MIN, type VaultDetail, type VaultSummary } from '@dm/shared';
-import { get, errorText } from './api';
+import { openText, sealForRelease, sealText } from '@dm/crypto';
+import { K_MIN, type ReleaseKeyResponse, type VaultDetail, type VaultSummary } from '@dm/shared';
+import { get, put, errorText } from './api';
 import { useSession } from './session';
 
 export interface OpenVault extends VaultSummary {
   name: string;
+}
+
+/** Kasa anahtarının belge yolu kopyası: ölüm belgesi onaylanınca kasa mirasçılara doğrudan açılır */
+export async function releaseCopy(key: CryptoKey): Promise<string> {
+  return sealForRelease(key, (await get<ReleaseKeyResponse>('/release-key')).publicKey);
 }
 
 export function useVaults() {
@@ -30,6 +35,12 @@ export function useVaults() {
         }),
       );
       setVaults(open);
+      // Eski sürümde oluşturulmuş kasada kopya yoktur; sahip girince sessizce tamamlanır, olmazsa sonraki yüklemede denenir
+      for (const v of list) {
+        if (!v.releaseReady && !LOCKED.includes(v.state)) {
+          await put(`/vaults/${v.id}/release-key`, { keyVersion: v.keyVersion, releaseKey: await releaseCopy(await vaultKey(v)) }).catch(() => undefined);
+        }
+      }
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -115,9 +126,9 @@ export async function openName(sealed: string, key: CryptoKey, fallback = '—')
 
 export { sealText };
 
-export const LOCKED = ['ONAY_SURECINDE', 'TALEBE_ACIK'];
+export const LOCKED = ['TALEBE_ACIK'];
 export const lockedMessage =
-  'Kasa onay sürecinde veya talebe açık olduğu için değişiklik yapılamaz. Yaşam kanıtı vererek süreci durdurabilirsin.';
+  'Kasa mirasçılara açıldığı için değişiklik yapılamaz. Yaşam Kanıtı sayfasından hayatta olduğunu onaylarsan kasa yeniden kapanır.';
 
 /** Kasa HAZIR olmak için eksikler (Figma 01: "Eksik: en az 1 yetkili mirasçı ve parça dağıtımı.") */
 export function missingForReady(v: Pick<VaultSummary, 'state' | 'assetCount' | 'activeHeirCount' | 'n' | 'deliveredShareCount'>): string[] {

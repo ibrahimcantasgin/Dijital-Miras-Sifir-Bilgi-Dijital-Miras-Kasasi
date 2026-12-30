@@ -25,15 +25,14 @@ const META: Record<StateEntity, EntityMeta> = {
 /** İzinli geçişler (Tablo 4.1) */
 export const TRANSITIONS: Record<StateEntity, Record<string, string[]>> = {
   vault: {
-    TASLAK: ['HAZIR'],
-    // TALEBE_ACIK: yalnız ölüm belgesi onayından (aşağıdaki via denetimi)
-    HAZIR: ['TASLAK', 'ONAY_SURECINDE', 'TALEBE_ACIK'],
-    ONAY_SURECINDE: ['TALEBE_ACIK', 'HAZIR'],
-    TALEBE_ACIK: ['HAZIR'],
+    // TALEBE_ACIK: TASLAK kasada yalnız ölüm belgesi onayından (aşağıdaki via denetimi)
+    TASLAK: ['HAZIR', 'TALEBE_ACIK'],
+    HAZIR: ['TASLAK', 'TALEBE_ACIK'],
+    TALEBE_ACIK: ['HAZIR', 'TASLAK'],
   },
   process: {
-    SURUYOR: ['SURE_DOLDU', 'BELGEYLE_ACILDI', 'SAHIP_IPTAL'],
-    SURE_DOLDU: ['SAHIP_IPTAL'],
+    // Süre dolduktan sonra ölüm belgesi de onaylanabilir: mirasçı artık doğrudan açar
+    SURE_DOLDU: ['BELGEYLE_ACILDI', 'SAHIP_IPTAL'],
     BELGEYLE_ACILDI: ['SAHIP_IPTAL'],
   },
   grant: {
@@ -75,8 +74,9 @@ export function createStateMachine(clock: Clock): StateMachinePort {
       if (!rows.length) throw new TransitionError(entity, null, to);
       const from = rows[0].state;
       if (!(TRANSITIONS[entity][from] ?? []).includes(to)) throw new TransitionError(entity, from, to);
-      if (entity === 'vault' && from === 'HAZIR' && to === 'TALEBE_ACIK' && opts.via !== ProcessTrigger.OLUM_BELGESI) {
-        throw new TransitionError(entity, from, to);
+      if (entity === 'vault' && to === 'TALEBE_ACIK') {
+        const allowed = opts.via === ProcessTrigger.OLUM_BELGESI || (opts.via === ProcessTrigger.DOGAL_DONGU && from === 'HAZIR');
+        if (!allowed) throw new TransitionError(entity, from, to);
       }
       if (m.hasUpdatedAt) {
         await db.query(`UPDATE ${m.table} SET state = $2, updated_at = $3 WHERE ${m.key} = $1`, [id, to, clock.now()]);

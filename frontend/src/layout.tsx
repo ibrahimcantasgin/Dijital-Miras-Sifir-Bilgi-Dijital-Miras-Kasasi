@@ -1,7 +1,7 @@
 /** Uygulama iskeleti: Figma'daki koyu yeşil yan menü (AK-01 rol menüsü) ve kimlik doğrulama yerleşimi. */
 import type { ComponentType, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Role } from '@dm/shared';
+import { LIVENESS_DAYS, Role } from '@dm/shared';
 import { useSession } from './session';
 import { initial, shortName } from './format';
 import {
@@ -139,8 +139,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 const POINTS = [
   'Varlıkların tarayıcında AES-256-GCM ile şifrelenir; ana parolan sunucuya gitmez.',
-  'Kasa anahtarı güvenilir kişilere bölünür; tek başına hiç kimse kasayı açamaz.',
-  'Kasa, 30 günlük onay süreci yanıtsız dolunca veya ölüm belgesi doğrulanınca yetkili mirasçının talebine açılır.',
+  'Ölüm belgesi doğrulanırsa bütün kasaların yetkili mirasçılarına doğrudan açılır.',
+  `${LIVENESS_DAYS} gün hiç giriş yapmazsan güvenilir kişilerin anahtar parçalarını birleştirir. Her girişin sayacı baştan başlatır.`,
 ];
 
 /** Giriş, kayıt ve portal girişi: solda tanıtım paneli, sağda form */

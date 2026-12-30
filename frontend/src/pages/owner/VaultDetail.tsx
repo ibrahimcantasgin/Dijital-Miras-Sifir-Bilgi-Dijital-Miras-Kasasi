@@ -65,7 +65,7 @@ export function VaultDetailPage() {
       {vault.state === 'TASLAK' && (
         <section className="card" aria-labelledby="hazirlik">
           <h2 id="hazirlik">Kasa henüz hazır değil</h2>
-          <p className="card-sub">Aşağıdakilerin hepsi tamamlanınca kasa HAZIR olur ve yaşam kanıtı takibi başlar.</p>
+          <p className="card-sub">Aşağıdakilerin hepsi tamamlanınca kasa HAZIR olur ve süre dolunca güvenilir kişilerle açılabilir.</p>
           <ul className="list">
             {readinessChecklist(vault).map((c) => (
               <li className="list-row" key={c.text}>

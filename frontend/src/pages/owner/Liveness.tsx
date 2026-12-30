@@ -1,27 +1,27 @@
 /**
- * Yaşam kanıtı (Figma 05, UC-07, Şekil 3.4): geri sayım, hatırlatma kademeleri ve "Hayattayım" onayı.
- * Onay ana parolayla verilir; açık süreçleri durdurur ve bekleyen talepleri iptal eder.
+ * Yaşam kanıtı (Figma 05, UC-07): 365 günlük sayaç, uyarı takvimi ve "Hayattayım" onayı. Sahibin her girişi sayacı baştan
+ * başlatır. Sayfa açıkken bir ölüm belgesi sunulursa onay ana parolayla buradan verilir.
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { deriveForAccount } from '@dm/crypto';
-import { PROCESS_DAYS, STAGE_DAYS, type LivenessStatus, type LivenessVaultStatus } from '@dm/shared';
+import { REMINDER_DAYS, type LivenessStatus, type LivenessVaultStatus } from '@dm/shared';
 import { get, post, errorText } from '../../api';
-import { daysUntil, formatDay } from '../../format';
+import { formatDay } from '../../format';
 import { useSession } from '../../session';
-import { Field, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
+import { Badge, Field, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
 import { IconCheck } from '../../icons';
 import { useVaults } from '../../vaults';
 
-function Stages({ sent }: { sent: number[] }) {
+function Reminders({ sent }: { sent: number[] }) {
   return (
-    <ol className="stages" aria-label="Hatırlatma kademeleri">
-      {STAGE_DAYS.map((d) => {
+    <ol className="stages" aria-label="Uyarı takvimi">
+      {REMINDER_DAYS.map((d) => {
         const done = sent.includes(d);
         return (
           <li key={d} className={done ? 'done' : ''}>
             <span className="dot" aria-hidden="true" />
             <span>
-              {d}. gün<span className="sr-only">{done ? ': hatırlatma gönderildi' : ': bekliyor'}</span>
+              {d} gün<span className="sr-only">{done ? ' kala: uyarı gönderildi' : ' kala: bekliyor'}</span>
             </span>
           </li>
         );
@@ -36,7 +36,7 @@ export function LivenessPage() {
   const [st, setSt] = useState<LivenessStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [password, setPassword] = useState('');
-  const [done, setDone] = useState<{ deadline: string } | null>(null);
+  const [done, setDone] = useState(false);
   const [touched, setTouched] = useState(false);
   const task = useTask();
 
@@ -53,18 +53,17 @@ export function LivenessPage() {
 
   const confirm = (e: FormEvent) => {
     e.preventDefault();
-    setDone(null);
+    setDone(false);
     setTouched(true);
     if (!password) return;
     void task.run(async (step) => {
       step('Ana paroladan anahtar türetiliyor…', 40);
       const { authVerifier } = await deriveForAccount(me!.email, password);
       step('Yaşam kanıtı kaydediliyor…', 80);
-      const s = await post<LivenessStatus>('/liveness/confirm', { authVerifier });
+      setSt(await post<LivenessStatus>('/liveness/confirm', { authVerifier }));
       setPassword('');
       setTouched(false);
-      setSt(s);
-      setDone({ deadline: s.deadline });
+      setDone(true);
     });
   };
 
@@ -72,100 +71,69 @@ export function LivenessPage() {
   if (!st) return <Loading />;
 
   const nameOf = (v: LivenessVaultStatus) => vaults?.find((x) => x.id === v.vaultId)?.name ?? `Kasa ${v.shortId}`;
-  const open = st.vaults.filter((v) => v.process && v.process.state !== 'SAHIP_IPTAL').sort((a, b) => a.process!.endsAt.localeCompare(b.process!.endsAt));
-  const focus = open[0];
-  const certs = st.vaults.filter((v) => v.certificate);
-  const byDocument = focus?.process?.trigger === 'OLUM_BELGESI';
-  const anyTalep = st.vaults.some((v) => v.state === 'TALEBE_ACIK');
-  const headState = anyTalep ? 'TALEBE_ACIK' : focus ? 'ONAY_SURECINDE' : st.vaults.length && st.vaults.every((v) => v.state === 'HAZIR') ? 'HAZIR' : null;
+  const open = st.vaults.filter((v) => v.process);
+  const tracked = st.vaults.some((v) => v.state === 'HAZIR');
+  const paused = !!st.pausedAt;
+  const warn = st.daysLeft <= REMINDER_DAYS[0];
 
   return (
     <>
       <PageHeader
         title="Yaşam Kanıtı"
-        subtitle={`Her ${st.intervalDays} günde bir hayatta olduğunu onayla. Son onay: ${formatDay(st.lastProofAt)}.`}
-        side={headState && <StateBadge state={headState} />}
+        subtitle={`Sisteme her girişin sayacı ${st.totalDays} güne çıkarır. Son giriş: ${formatDay(st.lastProofAt)}.`}
+        side={open.length ? <StateBadge state="TALEBE_ACIK" /> : paused ? <Badge tone="danger">SAYAÇ DURDU</Badge> : null}
       />
 
-      {certs.map((v) => (
-        <Notice kind="error" key={v.vaultId} title={v.certificate!.state === 'ONAYLANDI' ? 'Kasan ölüm belgesiyle açıldı' : 'Vefat ettiğine dair belge sunuldu'}>
-          <p style={{ margin: '0.3rem 0 0.9rem' }}>
-            {v.certificate!.state === 'ONAYLANDI'
-              ? `${nameOf(v)} için sunulan belge onaylandı ve kasa mirasçı talebine açıldı.`
-              : `${nameOf(v)} için ${formatDay(v.certificate!.createdAt)} tarihinde ölüm belgesi sunuldu ve inceleniyor. Onaylanırsa kasa 30 gün beklenmeden açılır.`}{' '}
-            Bu doğru değilse hemen yaşam kanıtı ver.
+      {st.certificate && (
+        <Notice kind="error" title={st.certificate.state === 'ONAYLANDI' ? 'Kasaların ölüm belgesiyle açıldı' : 'Vefat ettiğine dair belge sunuldu'}>
+          <p style={{ margin: '0.3rem 0 0' }}>
+            {st.certificate.state === 'ONAYLANDI'
+              ? 'Hakkında sunulan belge onaylandı ve kasaların mirasçılarına açıldı.'
+              : `${formatDay(st.certificate.createdAt)} tarihinde hakkında ölüm belgesi sunuldu ve inceleniyor. Onaylanırsa bütün kasaların beklemeden açılır.`}{' '}
+            Bu doğru değilse aşağıdan hemen “Hayattayım” onayı ver.
           </p>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              const input = document.querySelector<HTMLInputElement>('#hayattayim-form input');
-              input?.scrollIntoView({ block: 'center' });
-              input?.focus();
-            }}
-          >
-            Hayattayım
-          </button>
         </Notice>
-      ))}
+      )}
 
       <section className="card" aria-labelledby="geri-sayim" style={{ paddingTop: '1.6rem' }}>
-        {focus && byDocument ? (
-          <>
-            <h2 id="geri-sayim">Kasa talebe açık</h2>
-            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
-              {nameOf(focus)} ölüm belgesinin onaylanmasıyla {formatDay(focus.process!.startedAt)} tarihinde açıldı; bekleme süresi yoktur. Hayattaysan aşağıdan onay vererek
-              süreci ve tüm talepleri durdurabilirsin.
-            </p>
-          </>
-        ) : focus ? (
-          <>
-            <div className="big-count warn" id="geri-sayim">
-              <strong>{daysUntil(focus.process!.endsAt, st.now)}</strong>
-              <span>gün kaldı</span>
-            </div>
-            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
-              {focus.state === 'TALEBE_ACIK'
-                ? `${nameOf(focus)} mirasçı talebine açıldı. Hayattaysan aşağıdan onay vererek süreci ve tüm talepleri durdurabilirsin.`
-                : `Onay vermezsen ${formatDay(focus.process!.endsAt)}'de ${open.length > 1 ? `${nameOf(focus)}` : 'kasa'} mirasçılara açılır.`}
-            </p>
-            <Stages sent={focus.process!.stagesSent} />
-            <p className="muted small" style={{ margin: 0 }}>
-              Hatırlatma e-postaları: {focus.process!.stagesSent.length} gönderildi, {STAGE_DAYS.length - focus.process!.stagesSent.length} bekliyor ·{' '}
-              {PROCESS_DAYS}. günün sonunda kasa talebe açılır.
-            </p>
-            {open.length > 1 && (
-              <ul className="list" style={{ marginTop: '1.4rem', borderTop: '1px solid var(--line)' }}>
-                {open.map((v) => (
-                  <li className="list-row" key={v.vaultId}>
-                    <div className="main">
-                      <div className="title">{nameOf(v)}</div>
-                      <div className="sub">
-                        Bitiş {formatDay(v.process!.endsAt)} · {v.process!.stagesSent.length}/{STAGE_DAYS.length} hatırlatma
-                      </div>
-                    </div>
-                    <div className="side">
-                      <StateBadge state={v.state} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="big-count ok" id="geri-sayim">
-              <strong>{daysUntil(st.deadline, st.now)}</strong>
-              <span>gün kaldı</span>
-            </div>
-            <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
-              Sonraki son tarih {formatDay(st.deadline)}. Bu tarihe kadar onay vermezsen ilk hatırlatma gider ve {PROCESS_DAYS} günlük onay süreci başlar.
-            </p>
-            <Stages sent={[]} />
-            <p className="muted small" style={{ margin: 0 }}>
-              Açık onay süreci yok. Aralığı Güvenlik sayfasından değiştirebilirsin.
-            </p>
-          </>
+        {open.length > 0 && !st.certificate && (
+          <Notice kind="warning" title="Süre doldu">
+            Mirasçılarına ve güvenilir kişilerine haber verildi; anahtar parçaları toplanıyor. Hayattaysan aşağıdan onay ver.
+          </Notice>
+        )}
+        <div className={`big-count ${warn || paused ? 'warn' : 'ok'}`} id="geri-sayim">
+          <strong>{st.daysLeft}</strong>
+          <span>gün kaldı</span>
+        </div>
+        <p className="muted" style={{ margin: 0, fontSize: '1.05rem' }}>
+          {paused
+            ? `Sayaç ${formatDay(st.pausedAt!)} tarihinde durdu; belge reddedilirse bu günden devam eder.`
+            : tracked
+              ? `${formatDay(st.deadline)} tarihine kadar hiç giriş yapmazsan mirasçıların ve güvenilir kişilerin uyarılır, yeterli parça toplanınca kasaların açılır.`
+              : open.length
+                ? 'Onay verdiğinde sayaç baştan başlar ve kasaların yeniden kapanır.'
+                : 'HAZIR durumda kasan olmadığı için süre dolsa da bu yolla kasa açılmaz ve uyarı e-postası gitmez.'}
+        </p>
+        <Reminders sent={st.remindersSent} />
+        <p className="muted small" style={{ margin: 0 }}>
+          Süre dolmadan 28, 21, 14 ve 7 gün önce, son 5 günde ise her gün uyarı e-postası alırsın.
+        </p>
+        {open.length > 0 && (
+          <ul className="list" style={{ marginTop: '1.4rem', borderTop: '1px solid var(--line)' }}>
+            {open.map((v) => (
+              <li className="list-row" key={v.vaultId}>
+                <div className="main">
+                  <div className="title">{nameOf(v)}</div>
+                  <div className="sub">
+                    {formatDay(v.process!.openedAt)} tarihinde {v.process!.trigger === 'OLUM_BELGESI' ? 'ölüm belgesiyle' : 'süre dolduğu için'} açıldı
+                  </div>
+                </div>
+                <div className="side">
+                  <StateBadge state={v.state} />
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 
@@ -189,7 +157,7 @@ export function LivenessPage() {
             />
             {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
             <button type="submit" className="block" disabled={!!task.busy}>
-              {focus || certs.length ? 'Hayattayım, Süreci Durdur' : 'Hayattayım, Onayla'}
+              {open.length || st.certificate ? 'Hayattayım, Süreci Durdur' : 'Hayattayım, Onayla'}
             </button>
           </form>
           {done ? (
@@ -198,13 +166,14 @@ export function LivenessPage() {
                 <IconCheck className="" />
                 Onaylandı
               </strong>
-              <p>{st.vaults.some((v) => v.state === 'HAZIR') ? 'Kasa yeniden HAZIR durumda.' : 'Yaşam kanıtın kaydedildi.'}</p>
-              <p className="muted">Sonraki son tarih: {formatDay(done.deadline)}</p>
+              <p>Sayaç {st.totalDays} günden yeniden başladı.</p>
+              <p className="muted">Yeni son tarih: {formatDay(st.deadline)}</p>
             </div>
           ) : (
             <div className="result-panel neutral" style={{ marginTop: '0.5rem' }}>
               <p className="muted">
-                Onay verdiğinde açık onay süreçleri durur; ölüm belgesi başvuruları ve mirasçı talepleri iptal edilir, sunulmuş parçalar silinir ve son tarih {st.intervalDays} gün ileri alınır.
+                Giriş yapmak zaten yeterlidir. Bu düğme, oturumun açıkken hakkında bir belge sunulursa kullanılır: başvuru ve talepler iptal edilir, sunulmuş parçalar silinir ve
+                kasalar kapanır.
               </p>
             </div>
           )}

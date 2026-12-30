@@ -1,12 +1,13 @@
-/** Sahip girişi, hesap oluşturma (UC-01), e-posta doğrulama ve aydınlatma metni. */
+/** Sahip girişi, hesap oluşturma (UC-01) ve e-posta doğrulama. */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CONSENT_VERSION, PASSWORD_MIN_LENGTH, Role, normalizeEmail, type ConsentResponse, type MeResponse } from '@dm/shared';
+import { PASSWORD_MIN_LENGTH, PRIVACY_NOTICE_VERSION, Role, normalizeEmail, type MeResponse } from '@dm/shared';
 import { deriveForAccount } from '@dm/crypto';
-import { DEMO, get, post, errorText } from '../api';
+import { DEMO, post, errorText } from '../api';
 import { ProfileFields, useProfile } from '../profile';
 import { useSession } from '../session';
 import { Field, LegalNotice, Notice, Progress, useTask } from '../ui';
+import { NoticeCheck } from './PrivacyNotice';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -71,7 +72,7 @@ export function RegisterPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
-  const [consent, setConsent] = useState(false);
+  const [read, setRead] = useState(false);
   const [touched, setTouched] = useState(false);
   const profile = useProfile();
   const [done, setDone] = useState(false);
@@ -82,7 +83,7 @@ export function RegisterPage() {
     email: !EMAIL_RE.test(email) ? 'Geçerli bir e-posta adresi gir (ör. ad@ornek.com).' : null,
     password: password.length < PASSWORD_MIN_LENGTH ? `Ana parola en az ${PASSWORD_MIN_LENGTH} karakter olmalıdır.` : null,
     password2: password2 !== password ? 'Parolalar eşleşmiyor; aynı parolayı iki kez yaz.' : null,
-    consent: !consent ? 'Devam etmek için aydınlatma metnini onayla.' : null,
+    read: !read ? 'Devam etmek için aydınlatma metnini okuyup kutuyu işaretle.' : null,
   };
   const valid = profile.valid && !Object.values(errs).some(Boolean);
 
@@ -94,7 +95,7 @@ export function RegisterPage() {
       step('Ana paroladan anahtar türetiliyor…', 40);
       const { authVerifier } = await deriveForAccount(email, password);
       step('Hesap oluşturuluyor…', 80);
-      await post('/auth/register', { email: normalizeEmail(email), authVerifier, ...profile.value, consentVersion: CONSENT_VERSION, consent: true });
+      await post('/auth/register', { email: normalizeEmail(email), authVerifier, ...profile.value, phone: profile.phone.trim() || null, noticeVersion: PRIVACY_NOTICE_VERSION, noticeRead: true });
       setPassword('');
       setPassword2('');
       setDone(true);
@@ -135,7 +136,7 @@ export function RegisterPage() {
         {error}
       </Notice>
       <form onSubmit={submit} noValidate>
-        <ProfileFields p={profile} touched={touched} />
+        <ProfileFields p={profile} touched={touched} withPhone />
         <Field label="E-posta" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={touched ? errs.email : null} />
         <Field
           label="Ana parola"
@@ -148,20 +149,7 @@ export function RegisterPage() {
           error={touched ? errs.password : null}
         />
         <Field label="Ana parola (tekrar)" type="password" autoComplete="new-password" required value={password2} onChange={(e) => setPassword2(e.target.value)} error={touched ? errs.password2 : null} />
-        <div className={`check${touched && errs.consent ? ' field--error' : ''}`}>
-          <input id="consent" type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} aria-invalid={touched && !!errs.consent} />
-          <label htmlFor="consent">
-            <Link to="/aydinlatma" target="_blank" rel="noopener">
-              Aydınlatma metnini
-            </Link>{' '}
-            okudum ve kişisel verilerimin işlenmesini onaylıyorum. <span className="req">(zorunlu)</span>
-          </label>
-        </div>
-        {touched && errs.consent && (
-          <p className="field-error" role="alert">
-            ✕ {errs.consent}
-          </p>
-        )}
+        <NoticeCheck checked={read} onChange={setRead} link error={touched ? errs.read : null} />
         {busy && <Progress text={busy.text} value={busy.value} />}
         <button type="submit" className="block" disabled={!!busy || (touched && !valid)}>
           Hesap Oluştur
@@ -203,21 +191,6 @@ export function VerifyEmailPage() {
         </Notice>
       )}
       {state === 'hata' && <Notice kind="error">{msg}</Notice>}
-    </>
-  );
-}
-
-export function ConsentPage() {
-  const [c, setC] = useState<ConsentResponse | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    get<ConsentResponse>('/consent').then(setC, (e) => setErr(errorText(e)));
-  }, []);
-  return (
-    <>
-      <h1>Aydınlatma metni</h1>
-      <Notice kind="error">{err}</Notice>
-      {c && <div className="consent-text">{c.text}</div>}
     </>
   );
 }

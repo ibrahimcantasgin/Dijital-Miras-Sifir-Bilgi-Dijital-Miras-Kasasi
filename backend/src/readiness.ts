@@ -1,7 +1,8 @@
 /**
  * BR-10: kasa ≥ 1 varlık, ≥ 1 AKTİF yetkili mirasçı, ≥ 2 güvenilir kişi ve sahibin teslim beyanıyla tümü DAĞITILDI
  * güncel sürüm parçalarla HAZIR olur;
- * koşul bozulursa geri TASLAK (FR-4.3.6). Kilitli (ONAY SÜRECİNDE / TALEBE AÇIK) kasaya dokunulmaz.
+ * koşul bozulursa geri TASLAK (FR-4.3.6). Açılmış (TALEBE AÇIK) kasaya dokunulmaz.
+ * HAZIR yalnız 2. yol (süre dolması) için koşuldur; ölüm belgesi onayı TASLAK kasayı da açar.
  */
 import { AuditEvent, AuditResult, K_MIN, type Queryable, type StateMachinePort } from '@dm/shared';
 import type { Audit } from './audit.js';
@@ -54,4 +55,9 @@ export async function reevaluateReadiness(
     result: AuditResult.BASARILI,
   });
   return to;
+}
+
+/** Sahip hayatta olduğunu gösterince açılmış kasa kapanır: koşullar tamsa HAZIR, değilse açılmadan önceki gibi TASLAK */
+export async function closeVault(db: Queryable, sm: StateMachinePort, vaultId: string): Promise<void> {
+  await sm.transition(db, 'vault', vaultId, isReady(await readinessFacts(db, vaultId)) ? 'HAZIR' : 'TASLAK');
 }

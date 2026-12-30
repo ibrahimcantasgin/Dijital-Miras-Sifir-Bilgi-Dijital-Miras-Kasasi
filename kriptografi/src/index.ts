@@ -10,3 +10,4 @@ export * from './shamir.js';
 export * from './card.js';
 export * from './claim.js';
 export * from './support.js';
+export * from './release.js';

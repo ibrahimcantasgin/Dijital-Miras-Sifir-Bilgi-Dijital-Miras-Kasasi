@@ -7,14 +7,12 @@
 export const K_MIN = 2;
 export const N_MAX = 10;
 
-/** BR-05 / FR-4.6.1: yaşam kanıtı aralığı seçenekleri (gün) ve varsayılan (BK-03) */
-export const INTERVAL_OPTIONS = [30, 60, 90, 180] as const;
-export const DEFAULT_INTERVAL_DAYS = 90;
-
-/** BR-05: kademeli hatırlatma günleri; 0. gün ilk hatırlatmadır */
-export const STAGE_DAYS = [0, 7, 14, 21, 28] as const;
-/** FR-4.5.10: onay süresi */
-export const PROCESS_DAYS = 30;
+/** Yaşam sayacı (gün). Herkes için sabittir; sahibin her girişinde baştan başlar. */
+export const LIVENESS_DAYS = 365;
+/** Sayaçta bu kadar gün kalınca sahibe uyarı gider: son 28 günde haftada bir, son 5 günde her gün. */
+export const REMINDER_DAYS = [28, 21, 14, 7, 5, 4, 3, 2, 1] as const;
+/** Sunucu uzun süre kapalı kalıp hiç uyarı gönderemediyse kasa, ilk uyarıdan en az bu kadar saat sonra açılır. */
+export const MIN_WARNING_HOURS = 24;
 
 /** FR-4.7.1: OTP süresi ve uzunluğu */
 export const OTP_TTL_MINUTES = 10;
@@ -39,12 +37,17 @@ export const AUDIT_PAGE_SIZE = 50;
 /** NFR-5.3.3: geçici SMTP hatasında yeniden deneme gecikmeleri (dakika) */
 export const SMTP_RETRY_MINUTES = [5, 15, 60] as const;
 
-/** Dİ-6.1.6: güncel aydınlatma metni sürümü */
-export const CONSENT_VERSION = 2;
+/** Dİ-6.1.6: güncel aydınlatma metni sürümü. Metin değişirse artırılır; herkes sonraki girişte metni yeniden okur. */
+export const PRIVACY_NOTICE_VERSION = 4;
 
 /** UC-13: ölüm belgesi PDF sınırı (bayt) ve karardan/iptalden sonra saklama süresi (gün) */
 export const MAX_CERT_BYTES = 5 * 1024 * 1024;
 export const CERT_RETENTION_DAYS = 30;
+/**
+ * GEÇİCİ (deneme ve tanıtım için): true iken ölüm belgesi olarak PDF dışındaki dosyalar da kabul edilir. false yapılınca
+ * yalnız PDF kabul edilir. NODE_ENV=production iken bu ayara bakılmaz, sunucu her zaman yalnız PDF alır.
+ */
+export const ACCEPT_ANY_CERT_FILE: boolean = true;
 
 /** Varlık türleri (Şekil 3.1) */
 export const ASSET_TYPES = ['HESAP', 'KRIPTO', 'BELGE', 'NOT'] as const;
@@ -95,4 +98,22 @@ export function isPastOrTodayDate(d: string, now: Date): boolean {
 /** Kasa kısa kimliği: UUID'nin ilk 8 onaltılık karakteri, büyük harf. Parça kartında görünür (FR-4.4.6). */
 export function vaultShortId(vaultId: string): string {
   return vaultId.replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+const DAY = 24 * 3600 * 1000;
+
+/** Sayaçta kalan gün (yukarı yuvarlanır). Sayaç duruyorsa durduğu andaki değer; süre dolduysa 0. */
+export function livenessDaysLeft(lastProofAt: Date, pausedAt: Date | null, now: Date): number {
+  const at = pausedAt ?? now;
+  return Math.max(0, Math.ceil((lastProofAt.getTime() + LIVENESS_DAYS * DAY - at.getTime()) / DAY));
+}
+
+/**
+ * Bu kadar gün kala gönderilmesi gereken uyarının kademesi. Tarama bir süre çalışmadıysa kaçan kademeler
+ * art arda gönderilmez; yalnız güncel kademe gider. Uyarı dönemi başlamadıysa veya süre dolduysa null.
+ */
+export function reminderStage(daysLeft: number): number | null {
+  if (daysLeft <= 0) return null;
+  const due = REMINDER_DAYS.filter((d) => daysLeft <= d);
+  return due.length ? Math.min(...due) : null;
 }

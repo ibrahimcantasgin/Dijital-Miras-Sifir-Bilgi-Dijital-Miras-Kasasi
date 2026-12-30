@@ -24,6 +24,8 @@ async function main() {
     clock,
     mailer: devMailbox ?? createSmtpMailer(smtpConfigFromEnv()),
   });
+  // Açılış anahtarı ilk çalıştırmada üretilir; DOC_ENC_KEY değişmişse sunucu burada açık bir iletiyle durur
+  await deps.releaseKeys.publicKey();
   const app = createApp(deps, { devMailbox });
   const jobs = config.startJobs
     ? startJobs(deps.scheduler, deps.outbox, { scanCron: config.scanCron, outboxCron: config.outboxCron }, (job, e) =>

@@ -18,6 +18,7 @@ export const AuditEvent = {
   PARCA_TESLIM: 'PARCA_TESLIM',
   ANAHTAR_YENILEME: 'ANAHTAR_YENILEME',
   KASA_DURUM_DEGISIKLIGI: 'KASA_DURUM_DEGISIKLIGI',
+  /** Eski sürümden kalan kayıtlar için; artık yazılmaz */
   SUREC_BASLAMA: 'SUREC_BASLAMA',
   SUREC_KADEME: 'SUREC_KADEME',
   SUREC_IPTAL: 'SUREC_IPTAL',
@@ -31,7 +32,13 @@ export const AuditEvent = {
   BELGE_IPTAL: 'BELGE_IPTAL',
   BELGE_SILINDI: 'BELGE_SILINDI',
   YASAM_KANITI: 'YASAM_KANITI',
+  /** Eski sürümden kalan kayıtlar için; artık yazılmaz */
   ARALIK_DEGISIKLIGI: 'ARALIK_DEGISIKLIGI',
+  /** Ölüm belgesi sunulunca sayaç durur; ret veya iptalde kaldığı yerden sürer */
+  SAYAC_DURDU: 'SAYAC_DURDU',
+  SAYAC_DEVAM: 'SAYAC_DEVAM',
+  AYDINLATMA_OKUNDU: 'AYDINLATMA_OKUNDU',
+  TELEFON_DEGISIKLIGI: 'TELEFON_DEGISIKLIGI',
   PAROLA_DEGISIKLIGI: 'PAROLA_DEGISIKLIGI',
   TALEP_OLUSTURMA: 'TALEP_OLUSTURMA',
   TALEP_RED: 'TALEP_RED',
@@ -60,8 +67,12 @@ export const EmailTemplate = {
   MIRASCI_BILGILENDIRME: 'MIRASCI_BILGILENDIRME',
   GUVENILIR_KISI_BILGILENDIRME: 'GUVENILIR_KISI_BILGILENDIRME',
   YASAM_KANITI_HATIRLATMA: 'YASAM_KANITI_HATIRLATMA',
-  /** Kasa açılış aşamasında: mirasçıya güvenilir kişi listesi ve portal bağlantısı */
+  /** Süre doldu: mirasçıya güvenilir kişi listesi ve portal bağlantısı */
   TALEBE_ACIK: 'TALEBE_ACIK',
+  /** Ölüm belgesi onaylandı: mirasçıya açılan kasalar */
+  BELGEYLE_ACILDI: 'BELGEYLE_ACILDI',
+  /** Kasaları açıldı: sahibe son haber */
+  KASALAR_ACILDI_SAHIP: 'KASALAR_ACILDI_SAHIP',
   /** Güvenilir kişiye parçanı gir çağrısı */
   PARCA_GIR_CAGRISI: 'PARCA_GIR_CAGRISI',
   BELGE_BASVURUSU_SAHIP: 'BELGE_BASVURUSU_SAHIP',

@@ -3,25 +3,31 @@
  * BR-07: görüntüleme için (a) kasa TALEBE AÇIK, (b) yetki AKTİF, (c) talep ERİŞİME HAZIR,
  * (d) güncel sürümden ≥ K farklı geçerli parça, (e) OTP ile giriş yapmış talep sahibi birlikte gerekir;
  * (f) taahhüt ve GCM doğrulaması tarayıcıda yapılır.
+ * Ölüm belgesi onaylandıysa parça ve talep gerekmez: sunucu kasa anahtarının kopyasını çözer ve yetkili mirasçıya verir.
  */
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { activeHeirEmails, currentTrustees } from '@dm/background';
+import { activeHeirs, currentTrustees, lockOwnerVaults, pauseCounter } from '@dm/background';
 import {
   AuditEvent,
   AuditResult,
-  CLAIMABLE_PROCESS_STATES,
   EmailTemplate,
   ErrorCode,
   MAX_CERT_BYTES,
+  OPEN_PROCESS_STATES,
+  ProcessTrigger,
   Role,
   formatDateTr,
   isPastOrTodayDate,
   isValidBarcode,
+  isValidFullName,
+  isValidPhone,
+  normalizeFullName,
   vaultShortId,
   type ClaimDto,
   type ClaimPackage,
   type ClaimState,
+  type HeirPackage,
   type PortalCertificate,
   type PortalOverview,
   type Queryable,
@@ -60,10 +66,12 @@ async function claimDto(db: Queryable, c: ClaimRow): Promise<ClaimDto> {
   };
 }
 
-async function latestCertificate(db: Queryable, heirId: string): Promise<PortalCertificate | null> {
+/** Bu e-postayla bu kasa sahibi için yapılmış son başvuru (hangi kasadan yapıldığı önemsizdir) */
+async function latestCertificate(db: Queryable, ownerId: string, email: string): Promise<PortalCertificate | null> {
   const { rows } = await db.query<{ id: string; state: PortalCertificate['state']; created_at: Date; decided_at: Date | null; reject_reason: string | null }>(
-    `SELECT id, state, created_at, decided_at, reject_reason FROM death_certificates WHERE heir_id = $1 ORDER BY created_at DESC LIMIT 1`,
-    [heirId],
+    `SELECT d.id, d.state, d.created_at, d.decided_at, d.reject_reason FROM death_certificates d JOIN heirs h ON h.id = d.heir_id
+     WHERE d.owner_id = $1 AND h.email = $2 ORDER BY d.created_at DESC LIMIT 1`,
+    [ownerId, email],
   );
   if (!rows.length) return null;
   const d = rows[0];
@@ -92,11 +100,24 @@ export function portalRouter(deps: AppDeps): Router {
     portal,
     wrap(async (req, res) => {
       const { email } = getAuth(req);
-      const { rows: heirRows } = await pool.query<{ heir_id: string; vault_id: string; vault_state: string; owner_email: string; grant: string }>(
-        `SELECT h.id AS heir_id, v.id AS vault_id, v.state AS vault_state, u.email AS owner_email, g.state AS grant
+      const { rows: heirRows } = await pool.query<{
+        heir_id: string;
+        vault_id: string;
+        vault_state: string;
+        owner_id: string;
+        owner_email: string;
+        grant: string;
+        release_ready: boolean;
+        opened_by: PortalOverview['heir'][number]['openedBy'];
+        pending: boolean;
+      }>(
+        `SELECT h.id AS heir_id, v.id AS vault_id, v.state AS vault_state, u.id AS owner_id, u.email AS owner_email, g.state AS grant,
+           v.release_key IS NOT NULL AS release_ready,
+           (SELECT p.trigger FROM liveness_processes p WHERE p.vault_id = v.id AND p.state = ANY($2::text[])) AS opened_by,
+           EXISTS (SELECT 1 FROM death_certificates d WHERE d.owner_id = u.id AND d.state = 'INCELEMEDE') AS pending
          FROM heirs h JOIN vaults v ON v.id = h.vault_id JOIN users u ON u.id = v.owner_id JOIN grants g ON g.heir_id = h.id
          WHERE h.email = $1 ORDER BY v.created_at`,
-        [email],
+        [email, OPEN_PROCESS_STATES],
       );
       const heir: PortalOverview['heir'] = [];
       for (const h of heirRows) {
@@ -110,9 +131,15 @@ export function portalRouter(deps: AppDeps): Router {
           ownerEmail: h.owner_email,
           vaultState: h.vault_state as PortalOverview['heir'][number]['vaultState'],
           grant: h.grant as PortalOverview['heir'][number]['grant'],
-          certificate: await latestCertificate(pool, h.heir_id),
-          // Kişi bilgileri yalnız kasa açıldıktan sonra ve yetkili mirasçıya gösterilir
-          trustees: h.vault_state === 'TALEBE_ACIK' && h.grant === 'AKTIF' ? await currentTrustees(pool, h.vault_id) : [],
+          openedBy: h.opened_by,
+          releaseReady: h.release_ready,
+          certificate: await latestCertificate(pool, h.owner_id, email),
+          certificatePending: h.grant === 'AKTIF' && h.pending,
+          // Kişi bilgileri yalnız parça toplanan kasada ve yetkili mirasçıya gösterilir; belgeyle açılan kasada güvenilir kişi gerekmez
+          trustees:
+            h.vault_state === 'TALEBE_ACIK' && h.grant === 'AKTIF' && (h.opened_by === ProcessTrigger.DOGAL_DONGU || cl.length)
+              ? await currentTrustees(pool, h.vault_id)
+              : [],
           claim: cl.length ? { id: cl[0].id, state: cl[0].state, count: await validShareCount(pool, cl[0].id), k: cl[0].k } : null,
         });
       }
@@ -150,7 +177,7 @@ export function portalRouter(deps: AppDeps): Router {
     }),
   );
 
-  // UC-13: ölüm belgesi sun. Kasanın durumu değişmez; sahibe hemen bildirim gider.
+  // UC-13: ölüm belgesi sun. Başvuru kasa değil sahip hakkındadır: sayacı durur ve sahibe hemen bildirim gider.
   r.post(
     '/portal/vaults/:id/death-certificate',
     portal,
@@ -160,6 +187,8 @@ export function portalRouter(deps: AppDeps): Router {
       const event = AuditEvent.BELGE_BASVURUSU_RED;
       const barcode = String(req.body.barcode ?? '').trim();
       const deathDate = String(req.body.deathDate ?? '');
+      const applicantName = normalizeFullName(String(req.body.applicantName ?? ''));
+      const applicantPhone = String(req.body.applicantPhone ?? '').trim();
       const { rows: hv } = await pool.query<{ grant: string }>(
         `SELECT g.state AS grant FROM heirs h JOIN grants g ON g.heir_id = h.id WHERE h.vault_id = $1 AND h.email = $2`,
         [vaultId, email],
@@ -167,31 +196,35 @@ export function portalRouter(deps: AppDeps): Router {
       if (!hv.length || hv[0].grant !== 'AKTIF') await deny(403, ErrorCode.YETKI_YOK, event, hv.length ? vaultId : null);
       if (!isValidBarcode(barcode)) throw new ApiError(422, ErrorCode.DOGRULAMA_HATASI, 'Barkod numarası 6–40 harf, rakam veya tireden oluşmalıdır.');
       if (!isPastOrTodayDate(deathDate, clock.now())) throw new ApiError(422, ErrorCode.DOGRULAMA_HATASI, 'Ölüm tarihi geçerli olmalı ve gelecekte olmamalıdır.');
+      if (!isValidFullName(applicantName)) throw new ApiError(422, ErrorCode.DOGRULAMA_HATASI, 'Adınızı ve soyadınızı harflerle yazın.');
+      if (!isValidPhone(applicantPhone)) throw new ApiError(422, ErrorCode.DOGRULAMA_HATASI, 'Geçerli bir telefon numarası girin.');
       const doc = fromB64(String(req.body.document));
       if (doc.length > MAX_CERT_BYTES) throw new ApiError(413, ErrorCode.BELGE_BOYUT_ASIMI);
-      if (!isPdf(doc)) throw new ApiError(422, ErrorCode.BELGE_GECERSIZ);
+      if (!deps.config.acceptAnyCertFile && !isPdf(doc)) throw new ApiError(422, ErrorCode.BELGE_GECERSIZ);
 
       const id = randomUUID();
       const enc = encryptDocument(deps.config.docEncKey, id, doc);
       try {
         await withTx(pool, async (c) => {
-          const { rows: v } = await c.query<{ state: string; owner_email: string }>(
-            `SELECT v.state, u.email AS owner_email FROM vaults v JOIN users u ON u.id = v.owner_id WHERE v.id = $1 FOR UPDATE OF v`,
-            [vaultId],
-          );
+          const { rows: o } = await c.query<{ id: string; email: string }>(`SELECT u.id, u.email FROM vaults v JOIN users u ON u.id = v.owner_id WHERE v.id = $1`, [vaultId]);
+          const owner = o[0];
+          await lockOwnerVaults(c, owner.id);
           // Yetki kilit altında yeniden okunur; bu arada geri alınmış veya mirasçı silinmiş olabilir
           const { rows: h } = await c.query<{ heir_id: string }>(
             `SELECT h.id AS heir_id FROM heirs h JOIN grants g ON g.heir_id = h.id WHERE h.vault_id = $1 AND h.email = $2 AND g.state = 'AKTIF'`,
             [vaultId, email],
           );
           if (!h.length) throw new ApiError(403, ErrorCode.YETKI_YOK);
-          if (v[0].state !== 'HAZIR' && v[0].state !== 'ONAY_SURECINDE') throw new ApiError(409, ErrorCode.BELGE_SURECI_KAPALI);
+          const { rowCount: approved } = await c.query(`SELECT 1 FROM death_certificates WHERE owner_id = $1 AND state = 'ONAYLANDI'`, [owner.id]);
+          if (approved) throw new ApiError(409, ErrorCode.BELGE_SURECI_KAPALI);
+          const now = clock.now();
+          await pauseCounter({ audit }, c, owner.id, now);
           await c.query(
-            `INSERT INTO death_certificates (id, vault_id, heir_id, barcode, death_date, doc_enc, doc_sha256, state, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'INCELEMEDE', $8)`,
-            [id, vaultId, h[0].heir_id, barcode, deathDate, enc, sha256(doc), clock.now()],
+            `INSERT INTO death_certificates (id, owner_id, vault_id, heir_id, barcode, death_date, doc_enc, doc_sha256, state, created_at, applicant_name, applicant_phone)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'INCELEMEDE', $9, $10, $11)`,
+            [id, owner.id, vaultId, h[0].heir_id, barcode, deathDate, enc, sha256(doc), now, applicantName, applicantPhone],
           );
-          await deps.enqueueEmail(c, EmailTemplate.BELGE_BASVURUSU_SAHIP, v[0].owner_email, { vaultShortId: vaultShortId(vaultId) });
+          await deps.enqueueEmail(c, EmailTemplate.BELGE_BASVURUSU_SAHIP, owner.email, {});
           await audit(c, { event: AuditEvent.BELGE_BASVURUSU, actorRole: Role.PORTAL, vaultId, result: AuditResult.BASARILI });
         });
       } catch (err) {
@@ -203,7 +236,48 @@ export function portalRouter(deps: AppDeps): Router {
     }),
   );
 
-  // UC-09: miras erişim talebi (FR-4.7.2–4.7.7, BR-11)
+  // 1. yol: ölüm belgesi onaylandı → yetkili mirasçıya kasa anahtarı ve şifreli içerik. Anahtar kopyası sunucuda yalnız
+  // burada çözülür; koşullar sağlanmadan bu satıra ulaşılmaz. İçerik mirasçının tarayıcısında çözülür.
+  r.get(
+    '/portal/vaults/:id/heir-package',
+    portal,
+    wrap(async (req, res) => {
+      const { email } = getAuth(req);
+      const vaultId = req.params.id;
+      const event = AuditEvent.GORUNTULEME;
+      const { rows } = await pool.query<{ grant: string; state: string; key_version: number; name_enc: Buffer; release_key: Buffer | null; owner_email: string }>(
+        `SELECT g.state AS grant, v.state, v.key_version, v.name_enc, v.release_key, u.email AS owner_email
+         FROM heirs h JOIN grants g ON g.heir_id = h.id JOIN vaults v ON v.id = h.vault_id JOIN users u ON u.id = v.owner_id
+         WHERE h.vault_id = $1 AND h.email = $2`,
+        [vaultId, email],
+      );
+      const h = rows[0];
+      if (!h || h.grant !== 'AKTIF') return void (await deny(403, ErrorCode.YETKI_YOK, event, h ? vaultId : null));
+      const { rows: p } = await pool.query<{ id: string }>(`SELECT id FROM liveness_processes WHERE vault_id = $1 AND state = 'BELGEYLE_ACILDI'`, [vaultId]);
+      if (h.state !== 'TALEBE_ACIK' || !p.length) return void (await deny(403, ErrorCode.ERISIM_KOSULLARI, event, vaultId));
+      if (!h.release_key) return void (await deny(409, ErrorCode.ACILIS_ANAHTARI_YOK, event, vaultId));
+      const vaultKey = await deps.releaseKeys.open(h.release_key);
+      const { rows: assets } = await pool.query<{ id: string; iv: Buffer; blob: Buffer }>(`SELECT id, iv, blob FROM assets WHERE vault_id = $1 ORDER BY created_at`, [vaultId]);
+      await withTx(pool, async (c) => {
+        await audit(c, { event, actorRole: Role.PORTAL, vaultId, result: AuditResult.BASARILI });
+        const first = await c.query(`UPDATE liveness_processes SET first_viewed_at = $2 WHERE id = $1 AND first_viewed_at IS NULL`, [p[0].id, clock.now()]);
+        if (first.rowCount) {
+          await deps.enqueueEmail(c, EmailTemplate.ILK_GORUNTULEME, h.owner_email, { vaultShortId: vaultShortId(vaultId), at: formatDateTr(clock.now()) });
+        }
+      });
+      res.json({
+        vaultId,
+        shortId: vaultShortId(vaultId),
+        keyVersion: h.key_version,
+        vaultKey,
+        nameEnc: b64(h.name_enc),
+        assets: assets.map((a) => ({ id: a.id, iv: b64(a.iv), blob: b64(a.blob) })),
+      } satisfies HeirPackage);
+    }),
+  );
+
+  // UC-09: miras erişim talebi (FR-4.7.2–4.7.7, BR-11). Süre dolunca asıl yoldur. Belgeyle açılan kasada yalnız
+  // doğrudan açılamayan eski kasa için kullanılır; güvenilir kişiler ancak o zaman çağrılır.
   r.post(
     '/claims',
     portal,
@@ -220,17 +294,24 @@ export function portalRouter(deps: AppDeps): Router {
       if (hv[0].state !== 'TALEBE_ACIK') await deny(409, ErrorCode.MIRAS_SURECI_KAPALI, AuditEvent.TALEP_RED, vaultId);
 
       const result = await withTx(pool, async (c) => {
-        const { rows: v } = await c.query<{ state: string; key_version: number; k: number; owner_email: string }>(
-          `SELECT v.state, v.key_version, v.k, u.email AS owner_email FROM vaults v JOIN users u ON u.id = v.owner_id
+        const { rows: v } = await c.query<{ state: string; key_version: number; k: number; release_ready: boolean; owner_email: string }>(
+          `SELECT v.state, v.key_version, v.k, v.release_key IS NOT NULL AS release_ready, u.email AS owner_email FROM vaults v JOIN users u ON u.id = v.owner_id
            WHERE v.id = $1 FOR UPDATE OF v`,
           [vaultId],
         );
         if (v[0].state !== 'TALEBE_ACIK') throw new ApiError(409, ErrorCode.MIRAS_SURECI_KAPALI);
-        const { rows: p } = await c.query<{ id: string }>(
-          `SELECT id FROM liveness_processes WHERE vault_id = $1 AND state = ANY($2::text[])`,
-          [vaultId, CLAIMABLE_PROCESS_STATES],
+        const { rows: p } = await c.query<{ id: string; state: string }>(
+          `SELECT id, state FROM liveness_processes WHERE vault_id = $1 AND state = ANY($2::text[])`,
+          [vaultId, OPEN_PROCESS_STATES],
         );
         if (!p.length) throw new ApiError(409, ErrorCode.MIRAS_SURECI_KAPALI);
+        if (p[0].state === 'BELGEYLE_ACILDI' && v[0].release_ready) throw new ApiError(409, ErrorCode.DOGRUDAN_ACILIR);
+        // Belgeyle açılan TASLAK kasada parçalar hiç dağıtılmamış veya eksik teslim edilmiş olabilir
+        const { rows: d } = await c.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM shares WHERE vault_id = $1 AND key_version = $2 AND state = 'DAGITILDI'`,
+          [vaultId, v[0].key_version],
+        );
+        if (!v[0].k || d[0].n < v[0].k) throw new ApiError(409, ErrorCode.YEDEK_YOL_YOK);
         // UC-09 A3 / FR-4.7.7: bu süreçte açık talep varsa ikinci talep oluşmaz
         const { rows: open } = await c.query<ClaimRow>(
           `SELECT * FROM claims WHERE process_id = $1 AND heir_id = $2 AND state IN ('PARCA_BEKLIYOR', 'ERISIME_HAZIR')`,
@@ -276,7 +357,7 @@ export function portalRouter(deps: AppDeps): Router {
       [cl.process_id],
     );
     const waiting = new Set(open.map((o) => o.email));
-    for (const email of await activeHeirEmails(c, cl.vault_id)) {
+    for (const { email } of await activeHeirs(c, cl.vault_id)) {
       const claim = email === cl.heir_email ? 'HAZIR' : waiting.has(email) ? 'BEKLIYOR' : 'YOK';
       await deps.enqueueEmail(c, EmailTemplate.KASA_ACILDI, email, { vaultShortId: sid, claim });
     }

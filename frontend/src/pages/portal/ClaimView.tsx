@@ -7,9 +7,9 @@ import { Link, useParams } from 'react-router-dom';
 import { combineShares, commitShare, CryptoError, decryptAsset, decryptShare, openText, unwrapPrivateKey, type AssetPlain } from '@dm/crypto';
 import type { ClaimDto, ClaimPackage } from '@dm/shared';
 import { get, post, errorText } from '../../api';
-import { AssetView, downloadAssetFile, TYPE_META } from '../../assets';
 import { Field, LegalNotice, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
 import { usePortal } from './Heir';
+import { VaultContents } from './VaultContents';
 
 export function ClaimViewPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,7 +19,6 @@ export function ClaimViewPage() {
   const [password, setPassword] = useState('');
   const [pwErr, setPwErr] = useState<string | null>(null);
   const [opened, setOpened] = useState<{ name: string; assets: AssetPlain[]; verified: number } | null>(null);
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   const task = useTask();
 
@@ -148,40 +147,7 @@ export function ClaimViewPage() {
           <Notice kind="success">
             {opened.verified} parça doğrulandı, {opened.assets.length} varlık çözüldü.
           </Notice>
-          <section className="card" aria-labelledby="cozulen">
-            <h2 id="cozulen">Varlıklar · {opened.name}</h2>
-            {opened.assets.length === 0 && <p className="muted">Kasada varlık yok.</p>}
-            <ul className="list">
-              {opened.assets.map((a, i) => (
-                <li key={i}>
-                  <div className="list-row">
-                    <div className="main">
-                      <div className="title">{a.title}</div>
-                      <div className="sub">{TYPE_META[a.type] ?? a.type}</div>
-                    </div>
-                    <div className="side">
-                      {a.file ? (
-                        <button type="button" className="link" onClick={() => downloadAssetFile(a)}>
-                          İndir
-                        </button>
-                      ) : null}
-                      {(!a.file || Object.keys(a.fields).length > 0) && (
-                        <button type="button" className="link" aria-expanded={openIdx === i} onClick={() => setOpenIdx(openIdx === i ? null : i)}>
-                          {openIdx === i ? 'Kapat' : 'Aç'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {openIdx === i && (
-                    <div className="list-detail">
-                      <AssetView asset={a} />
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-          <p className="footnote">Çözülen içerik yalnızca bu sekmede tutulur; sayfayı kapattığında bellekten silinir.</p>
+          <VaultContents name={opened.name} assets={opened.assets} />
         </>
       )}
     </>

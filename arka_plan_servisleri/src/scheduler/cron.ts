@@ -1,6 +1,7 @@
 /**
  * node-cron zamanlaması. Zamanlayıcı API sürecinde çalışır (Tablo 2.3).
- *  - Günlük tarama: varsayılan her gün 03:00 (Europe/Istanbul). NFR-5.1.4: ilk hatırlatma son tarihten ≤ 24 saat sonra.
+ *  - Yaşam sayacı taraması: varsayılan saat başı ve sunucu açılırken bir kez. Günde tek saat (ör. 03:00) seçilirse o anda
+ *    kapalı olan sunucu günlük uyarıyı kaçırır. Tarama tekrar çalıştırmaya dayanıklıdır; fazladan ileti gitmez.
  *  - Outbox işçisi: varsayılan 15 saniyede bir.
  * Aynı iş üst üste binerse ikinci çalıştırma atlanır.
  */
@@ -13,7 +14,7 @@ export interface JobsConfig {
   outboxCron: string;
 }
 
-export const DEFAULT_JOBS: JobsConfig = { scanCron: '0 3 * * *', outboxCron: '*/15 * * * * *' };
+export const DEFAULT_JOBS: JobsConfig = { scanCron: '0 * * * *', outboxCron: '*/15 * * * * *' };
 
 export interface RunningJobs {
   stop(): void;
@@ -43,6 +44,7 @@ export function startJobs(
 ): RunningJobs {
   const scan = guarded(() => runDailyScan(scheduler), (e) => onError('tarama', e));
   const send = guarded(() => processOutbox(outbox), (e) => onError('outbox', e));
+  void scan();
   const t1 = cron.schedule(cfg.scanCron, scan, { timezone: 'Europe/Istanbul' });
   const t2 = cron.schedule(cfg.outboxCron, send, { timezone: 'Europe/Istanbul' });
   return {

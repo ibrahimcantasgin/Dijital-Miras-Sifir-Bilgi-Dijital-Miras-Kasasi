@@ -1,6 +1,7 @@
 /**
  * Mirasçılar ve kasa erişim yetkisi (Figma 03, UC-04, UC-05, Şekil 3.2).
  * Ad ve yakınlık kasa anahtarıyla şifrelenir; e-posta yalnız bildirim içindir.
+ * Ölüm belgesi onaylanınca kasa, yetkisi AKTİF olan her mirasçıya doğrudan açılır.
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -151,8 +152,8 @@ export function HeirsPage() {
       title: give ? 'Kasa erişim yetkisi ver' : 'Kasa erişim yetkisini geri al',
       body: give ? (
         <p>
-          <strong>{who}</strong> ({h.email}) kasa talebe açıldığında erişim talebi oluşturabilecek. İçeriği görmek için yine de yeterli sayıda
-          güvenilir kişinin parça sunması gerekir.
+          <strong>{who}</strong> ({h.email}) bu kasanın yetkili mirasçısı olacak. Ölüm belgesi onaylanırsa kasa ona doğrudan açılacak, süre
+          dolarsa güvenilir kişilerin parçalarıyla açılacak.
         </p>
       ) : (
         <p>

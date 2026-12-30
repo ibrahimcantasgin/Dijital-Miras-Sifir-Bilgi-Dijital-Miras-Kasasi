@@ -150,9 +150,7 @@ export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info';
 const STATE_TONES: Record<string, Tone> = {
   TASLAK: 'warn',
   HAZIR: 'ok',
-  ONAY_SURECINDE: 'warn',
   TALEBE_ACIK: 'danger',
-  SURUYOR: 'warn',
   SURE_DOLDU: 'danger',
   BELGEYLE_ACILDI: 'danger',
   SAHIP_IPTAL: 'neutral',

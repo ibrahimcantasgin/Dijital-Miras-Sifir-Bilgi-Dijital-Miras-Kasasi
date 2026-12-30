@@ -1,6 +1,7 @@
 /**
  * Kasalarım (UC-02): kasa kartları ve yeni kasa. Tek kasa varsa doğrudan kasa paneline (Figma 01) gidilir.
- * Kasa anahtarı tarayıcıda üretilir, KEK ile sarmalanıp gönderilir.
+ * Kasa anahtarı tarayıcıda üretilir, KEK ile sarmalanıp gönderilir. Belge yolu için bir kopyası da sistemin açılış
+ * anahtarıyla şifrelenir.
  */
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
@@ -9,7 +10,7 @@ import type { VaultSummary } from '@dm/shared';
 import { post } from '../../api';
 import { useSession } from '../../session';
 import { Field, Loading, Notice, PageHeader, Progress, StateBadge, useTask } from '../../ui';
-import { missingForReady, selectVault, useVaults } from '../../vaults';
+import { missingForReady, releaseCopy, selectVault, useVaults } from '../../vaults';
 
 export function VaultsPage() {
   const { kek } = useSession();
@@ -29,7 +30,7 @@ export function VaultsPage() {
       step('Kasa anahtarı üretiliyor…', 20);
       const key = await generateVaultKey();
       step('Kasa adı şifreleniyor…', 50);
-      const body = { nameEnc: await sealText(name.trim(), key), wrappedKey: await wrapKey(key, kek!) };
+      const body = { nameEnc: await sealText(name.trim(), key), wrappedKey: await wrapKey(key, kek!), releaseKey: await releaseCopy(key) };
       step('Gönderiliyor…', 80);
       const v = await post<VaultSummary>('/vaults', body);
       setName('');
@@ -44,7 +45,7 @@ export function VaultsPage() {
 
   return (
     <>
-      <PageHeader title="Kasalarım" subtitle="Varlıkların tarayıcıda şifrelenir; sunucu kasa adını bile göremez." />
+      <PageHeader title="Kasalarım" subtitle="Varlıkların ve kasa adın tarayıcıda şifrelenir." />
       <Notice kind="error">{error}</Notice>
       {!vaults && !error && <Loading>Kasalar yükleniyor…</Loading>}
       {vaults && vaults.length === 0 && (
@@ -88,7 +89,7 @@ export function VaultsPage() {
             placeholder="ör. Aile Kasası"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            hint="Ad tarayıcında şifrelenir; sunucu göremez."
+            hint="Ad tarayıcında şifrelenir."
             error={touched && !name.trim() ? 'Kasa adı boş olamaz.' : null}
           />
           {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}

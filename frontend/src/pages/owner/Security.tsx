@@ -1,20 +1,20 @@
 /**
- * Güvenlik (Figma 06, UC-08): yaşam kanıtı aralığı ve ana parola değişikliği. Parola değişince kasa anahtarları
+ * Güvenlik (Figma 06, UC-08): iletişim telefonu ve ana parola değişikliği. Parola değişince kasa anahtarları
  * tarayıcıda yeni KEK ile yeniden sarmalanır; içerik yeniden şifrelenmez. Diğer oturumlar sunucuda kapatılır.
  */
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { deriveForAccount, wrapKey } from '@dm/crypto';
-import { INTERVAL_OPTIONS, PASSWORD_MIN_LENGTH, type LivenessStatus, type VaultSummary } from '@dm/shared';
-import { get, put, errorText } from '../../api';
+import { isValidPhone, PASSWORD_MIN_LENGTH, type MeResponse, type VaultSummary } from '@dm/shared';
+import { get, put } from '../../api';
 import { useSession } from '../../session';
-import { Field, Loading, Notice, PageHeader, Progress, useTask } from '../../ui';
+import { Field, Notice, PageHeader, Progress, useTask } from '../../ui';
 
 export function SecurityPage() {
-  const { me, setKek, vaultKey } = useSession();
-  const [st, setSt] = useState<LivenessStatus | null>(null);
-  const [interval, setIntervalDays] = useState<number | null>(null);
-  const [intervalMsg, setIntervalMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const [savingInterval, setSavingInterval] = useState(false);
+  const { me, setKek, setSession, vaultKey } = useSession();
+  const [phone, setPhone] = useState(me?.phone ?? '');
+  const [phoneDone, setPhoneDone] = useState(false);
+  const phoneTask = useTask();
+  const phoneErr = phone.trim() && !isValidPhone(phone.trim()) ? 'Geçerli bir telefon numarası gir (ör. +90 555 000 00 00).' : null;
   const [cur, setCur] = useState('');
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
@@ -22,33 +22,14 @@ export function SecurityPage() {
   const [pwDone, setPwDone] = useState(false);
   const task = useTask();
 
-  useEffect(() => {
-    get<LivenessStatus>('/liveness/status').then(
-      (s) => {
-        setSt(s);
-        setIntervalDays(s.intervalDays);
-      },
-      (e) => setIntervalMsg({ kind: 'error', text: errorText(e) }),
-    );
-  }, []);
-
-  const processOpen = !!st?.vaults.some((v) => v.process && v.process.state !== 'SAHIP_IPTAL');
-
-  const chooseInterval = async (d: number) => {
-    if (d === interval || processOpen) return;
-    const prev = interval;
-    setIntervalDays(d);
-    setSavingInterval(true);
-    setIntervalMsg(null);
-    try {
-      await put('/settings/interval', { intervalDays: d });
-      setIntervalMsg({ kind: 'success', text: `Yaşam kanıtı aralığı ${d} gün olarak kaydedildi.` });
-    } catch (err) {
-      setIntervalDays(prev);
-      setIntervalMsg({ kind: 'error', text: errorText(err) });
-    } finally {
-      setSavingInterval(false);
-    }
+  const savePhone = (e: FormEvent) => {
+    e.preventDefault();
+    setPhoneDone(false);
+    if (phoneErr) return;
+    void phoneTask.run(async () => {
+      setSession(await put<MeResponse>('/account/phone', { phone: phone.trim() || null }));
+      setPhoneDone(true);
+    });
   };
 
   const pErr = {
@@ -83,54 +64,35 @@ export function SecurityPage() {
 
   return (
     <>
-      <PageHeader title="Güvenlik" subtitle="Yaşam kanıtı aralığı ve ana parola." />
+      <PageHeader title="Güvenlik" subtitle="İletişim telefonun ve ana parolan." />
 
-      <section className="card" aria-labelledby="aralik">
-        <h2 id="aralik" style={{ marginBottom: '1.4rem' }}>
-          Yaşam kanıtı aralığı
+      <section className="card" aria-labelledby="telefon">
+        <h2 id="telefon" style={{ marginBottom: '0.8rem' }}>
+          Telefon (isteğe bağlı)
         </h2>
-        {interval === null ? (
-          intervalMsg ? (
-            <Notice kind="error" compact>
-              {intervalMsg.text}
-            </Notice>
-          ) : (
-            <Loading />
-          )
-        ) : (
-          <>
-            <div className="segments" role="radiogroup" aria-labelledby="aralik" aria-describedby="aralik-durum">
-              {INTERVAL_OPTIONS.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  role="radio"
-                  className="segment"
-                  aria-checked={interval === d}
-                  disabled={savingInterval || (processOpen && interval !== d)}
-                  onClick={() => void chooseInterval(d)}
-                >
-                  {d} gün
-                </button>
-              ))}
-            </div>
-            <div id="aralik-durum" style={{ marginTop: '1.4rem' }}>
-              {processOpen ? (
-                <p className="field-error" role="alert" style={{ margin: 0 }}>
-                  ! Onay süreci açıkken aralık değiştirilemez.
-                </p>
-              ) : intervalMsg ? (
-                <p className={intervalMsg.kind === 'error' ? 'field-error' : 'muted'} role={intervalMsg.kind === 'error' ? 'alert' : 'status'} style={{ margin: 0 }}>
-                  {intervalMsg.kind === 'error' ? `✕ ${intervalMsg.text}` : `✓ ${intervalMsg.text}`}
-                </p>
-              ) : (
-                <p className="muted small" style={{ margin: 0 }}>
-                  Seçtiğin süre boyunca onay vermezsen hatırlatma e-postaları başlar.
-                </p>
-              )}
-            </div>
-          </>
-        )}
+        <Notice kind="success" compact>
+          {phoneDone ? (me?.phone ? 'Telefon numaran kaydedildi.' : 'Telefon numaran silindi.') : null}
+        </Notice>
+        <Notice kind="error" compact>
+          {phoneTask.error}
+        </Notice>
+        <form onSubmit={savePhone} noValidate className="form-grid">
+          <Field
+            label="Telefon"
+            type="tel"
+            autoComplete="tel"
+            maxLength={21}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            error={phoneErr}
+            hint="Hakkında ölüm belgesi sunulursa yönetici, belge doğru mu diye sana bu numaradan ulaşabilir."
+          />
+          <div className="btn-cell">
+            <button type="submit" disabled={!!phoneTask.busy || !!phoneErr || phone.trim() === (me?.phone ?? '')}>
+              Kaydet
+            </button>
+          </div>
+        </form>
       </section>
 
       <section className="card" aria-labelledby="parola">

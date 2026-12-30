@@ -1,11 +1,19 @@
-/** Mirasçı portalı (Figma 07, UC-09, Şekil 3.5): mirası olunan kasalar ve erişim talebi; taleplerim; yardım. */
+/**
+ * Mirasçı portalı (Figma 07, UC-09, Şekil 3.5): mirası olunan kasalar, ölüm belgesi, erişim talebi; taleplerim; yardım.
+ * Ölüm belgesi onaylandıysa kasa doğrudan (VaultOpen.tsx), süre dolduysa güvenilir kişilerin parçalarıyla açılır.
+ */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { generateClaimKeyPair, wrapPrivateKey } from '@dm/crypto';
 import {
   isPastOrTodayDate,
+  ACCEPT_ANY_CERT_FILE,
   isValidBarcode,
+  isValidFullName,
+  isValidPhone,
+  LIVENESS_DAYS,
   MAX_CERT_BYTES,
+  normalizeFullName,
   PASSWORD_MIN_LENGTH,
   STATE_LABELS,
   todayTr,
@@ -35,7 +43,7 @@ export function usePortal() {
   return { data, error, reload };
 }
 
-function ClaimForm({ v }: { v: PortalHeirVault }) {
+export function ClaimForm({ v }: { v: PortalHeirVault }) {
   const nav = useNavigate();
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
@@ -126,6 +134,8 @@ function readBase64(f: File): Promise<string> {
 
 /** UC-13: ölüm belgesi sun */
 function CertificateForm({ v, onDone, onCancel }: { v: PortalHeirVault; onDone(): void; onCancel(): void }) {
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [barcode, setBarcode] = useState('');
   const [deathDate, setDeathDate] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -134,17 +144,20 @@ function CertificateForm({ v, onDone, onCancel }: { v: PortalHeirVault; onDone()
   const [touched, setTouched] = useState(false);
   const task = useTask();
   const errs = {
+    name: !isValidFullName(normalizeFullName(name)) ? 'Adını ve soyadını harflerle yaz (ör. Ayşe Yılmaz).' : null,
+    phone: !isValidPhone(phone.trim()) ? 'Geçerli bir telefon numarası gir (ör. +90 555 000 00 00).' : null,
     barcode: !isValidBarcode(barcode.trim()) ? 'Belgedeki barkod numarasını gir (6–40 harf, rakam veya tire).' : null,
     deathDate: !isPastOrTodayDate(deathDate, new Date()) ? 'Geçerli bir ölüm tarihi gir; gelecekte olamaz.' : null,
-    file: fileErr ?? (!file ? 'Ölüm belgesinin PDF dosyasını seç.' : null),
-    confirmed: !confirmed ? 'Göndermek için onay kutusunu işaretle.' : null,
+    file: fileErr ?? (!file ? ACCEPT_ANY_CERT_FILE ? 'Ölüm belgesinin dosyasını seç.' : 'Ölüm belgesinin PDF dosyasını seç.' : null),
+    confirmed: !confirmed ? 'Göndermek için kutuyu işaretle.' : null,
   };
   const pick = async (f: File | null) => {
     setFile(f);
     setFileErr(null);
     if (!f) return;
     if (f.size > MAX_CERT_BYTES) return setFileErr('Dosya 5 MB sınırını aşıyor.');
-    if ((await f.slice(0, 5).text()) !== '%PDF-') setFileErr('Bu dosya PDF değil.');
+    if (!f.size) return setFileErr('Bu dosya boş.');
+    if (!ACCEPT_ANY_CERT_FILE && (await f.slice(0, 5).text()) !== '%PDF-') setFileErr('Bu dosya PDF değil.');
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -154,23 +167,33 @@ function CertificateForm({ v, onDone, onCancel }: { v: PortalHeirVault; onDone()
       step('Belge hazırlanıyor…', 30);
       const document = await readBase64(file!);
       step('Belge gönderiliyor…', 70);
-      await post(`/portal/vaults/${v.vaultId}/death-certificate`, { barcode: barcode.trim(), deathDate, document, confirmed: true });
+      await post(`/portal/vaults/${v.vaultId}/death-certificate`, {
+        applicantName: normalizeFullName(name),
+        applicantPhone: phone.trim(),
+        barcode: barcode.trim(),
+        deathDate,
+        document,
+        confirmed: true,
+      });
       onDone();
     });
   };
   return (
     <section className="card" aria-labelledby="belge-sun">
       <h2 id="belge-sun" style={{ marginBottom: '0.8rem' }}>
-        Ölüm belgesi sun · {shortName(v.ownerEmail)} kasası
+        Ölüm belgesi sun · {shortName(v.ownerEmail)}
       </h2>
       <p className="muted" style={{ marginTop: 0 }}>
-        Belgeyi Sistem Yöneticisi inceler. Onaylanırsa kasa beklemeden talebe açılır. Kasa sahibine hemen bildirim gider; sahip hayattaysa başvuruyu iptal eder.
+        Belgeyi sistem yöneticisi inceler ve gerekirse seni arar. Onaylanırsa bu kişinin bütün kasaları yetkili mirasçılarına doğrudan açılır. Kasa
+        sahibine hemen bildirim gider; hayattaysa giriş yaparak başvuruyu iptal eder.
       </p>
       <form onSubmit={submit} noValidate>
         <Notice kind="error" compact>
           {task.error}
         </Notice>
         <div className="form-grid">
+          <Field label="Adın soyadın" required autoComplete="name" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} error={touched ? errs.name : null} />
+          <Field label="Telefonun" type="tel" required autoComplete="tel" maxLength={21} value={phone} onChange={(e) => setPhone(e.target.value)} error={touched ? errs.phone : null} />
           <Field label="Barkod numarası" required autoComplete="off" spellCheck={false} maxLength={40} value={barcode} onChange={(e) => setBarcode(e.target.value)} error={touched ? errs.barcode : null} />
           <Field
             label="Ölüm tarihi"
@@ -183,17 +206,17 @@ function CertificateForm({ v, onDone, onCancel }: { v: PortalHeirVault; onDone()
           />
           <Field
             className="full"
-            label="Ölüm belgesi (PDF, en çok 5 MB)"
+            label={ACCEPT_ANY_CERT_FILE ? 'Ölüm belgesi (en çok 5 MB)' : 'Ölüm belgesi (PDF, en çok 5 MB)'}
             type="file"
             required
-            accept="application/pdf,.pdf"
+            accept={ACCEPT_ANY_CERT_FILE ? undefined : 'application/pdf,.pdf'}
             onChange={(e) => void pick(e.target.files?.[0] ?? null)}
             error={fileErr ?? (touched ? errs.file : null)}
-            hint="Belge sunucuda şifreli saklanır, yalnız yönetici açar ve karardan 30 gün sonra silinir."
+            hint="Belgede ölüm nedeni yazıyorsa üzerini kapat. Belge şifreli saklanır, yalnız yönetici açar ve karardan 30 gün sonra silinir."
           />
         </div>
         <Check
-          label="Bilgilerin ve belgenin doğru olduğunu, belgenin inceleme amacıyla işleneceğini onaylıyorum."
+          label="Yazdığım bilgilerin ve belgenin doğru olduğunu beyan ederim."
           checked={confirmed}
           onChange={setConfirmed}
           error={touched ? errs.confirmed : null}
@@ -274,7 +297,7 @@ export function HeirVaultsPage() {
 
   return (
     <>
-      <PageHeader title="Mirası olduğum kasalar" subtitle="Kasa açıldıysa erişim talebi oluştur; sahibi vefat ettiyse ölüm belgesini sun." />
+      <PageHeader title="Mirası olduğum kasalar" subtitle="Kasa sahibi vefat ettiyse ölüm belgesini sun; kasa açıldıysa buradan gir." />
       <LegalNotice />
       <Notice kind="error">{error}</Notice>
       {!data && !error && <Loading />}
@@ -284,22 +307,34 @@ export function HeirVaultsPage() {
           <ul className="list">
             {data.heir.map((v) => {
               const authorized = v.grant === 'AKTIF';
+              const direct = v.openedBy === 'OLUM_BELGESI';
+              const canSubmit = authorized && !v.certificatePending && !direct;
               return (
                 <li className="list-row" key={v.vaultId}>
                   <div className="main">
                     <div className="title">{v.ownerEmail}</div>
-                    <div className="sub">Kasa durumu: {STATE_LABELS[v.vaultState] ?? v.vaultState}</div>
+                    <div className="sub">
+                      Kasa {v.shortId} ·{' '}
+                      {direct ? 'Ölüm belgesiyle açıldı' : v.vaultState === 'TALEBE_ACIK' ? 'Süre dolduğu için açıldı, anahtar parçaları bekleniyor' : 'Kapalı'}
+                    </div>
                     {v.certificate && <CertificateStatus c={v.certificate} />}
+                    {v.certificatePending && v.certificate?.state !== 'INCELEMEDE' && <div className="sub">Başka bir mirasçının sunduğu ölüm belgesi inceleniyor.</div>}
                   </div>
                   <div className="side">
                     {authorized ? <Badge tone="ok">YETKİLİ</Badge> : <Badge tone="neutral">YETKİ YOK</Badge>}
+                    {authorized && direct && (
+                      <Link className="btn" to={`/portal/kasa/${v.vaultId}`}>
+                        Kasayı aç
+                      </Link>
+                    )}
                     {v.claim ? (
                       <Link to={`/portal/talep/${v.claim.id}`}>Talebi aç</Link>
-                    ) : v.vaultState === 'TALEBE_ACIK' ? (
+                    ) : v.vaultState === 'TALEBE_ACIK' && !direct ? (
                       <button type="button" className="link" aria-pressed={selected === v.vaultId} onClick={() => choose(v)}>
                         Talep oluştur
                       </button>
-                    ) : authorized && (v.vaultState === 'HAZIR' || v.vaultState === 'ONAY_SURECINDE') && v.certificate?.state !== 'INCELEMEDE' ? (
+                    ) : null}
+                    {canSubmit && (
                       <button
                         type="button"
                         className="link"
@@ -313,9 +348,7 @@ export function HeirVaultsPage() {
                       >
                         Ölüm belgesi sun
                       </button>
-                    ) : authorized ? (
-                      <span className="muted small">Talebe açık değil</span>
-                    ) : null}
+                    )}
                   </div>
                 </li>
               );
@@ -340,7 +373,7 @@ export function HeirVaultsPage() {
       {sel && <ClaimForm key={sel.vaultId} v={sel} />}
       {data?.heir.map((v) => <TrusteeContacts key={v.vaultId} v={v} />)}
       {data && data.heir.length > 0 && !sel && !cert && !denied && !data?.heir.some((v) => v.vaultState === 'TALEBE_ACIK') && (
-        <p className="footnote">Kasa talebe açıldığında e-posta ile bilgilendirilirsin; ardından buradan talep oluşturabilirsin.</p>
+        <p className="footnote">Kasa açıldığında e-posta ile bilgilendirilirsin; ardından buradan girersin.</p>
       )}
     </>
   );
@@ -392,31 +425,36 @@ export function HelpPage() {
         <h2>Mirasçılar için</h2>
         <ol>
           <li>
-            Kasa iki yoldan açılır: sahibi yaşam kanıtı vermez ve 30 günlük onay süreci yanıtsız dolar ya da sen ölüm belgesini sunarsın ve Sistem Yöneticisi
-            onaylar. Kasa açılmadan erişim talebi oluşturulamaz.
+            <strong>Ölüm belgesiyle:</strong> “Kasalarım” sayfasında “Ölüm belgesi sun”a bas; adını, telefonunu, barkod numarasını, ölüm tarihini ve belgeyi gönder. Yönetici
+            belgeyi inceler, gerekirse seni arar.
           </li>
           <li>
-            Kasa sahibi vefat ettiyse “Kasalarım” sayfasındaki “Ölüm belgesi sun” ile barkod numarasını, ölüm tarihini ve PDF belgeyi gönder. Onaylanırsa 30 gün
-            beklenmez; reddedilirse nedeni e-postayla gelir ve yeniden başvurabilirsin.
+            Belge onaylanırsa bu kişinin yetkili olduğun bütün kasaları doğrudan açılır. “Kasayı aç”a basman yeterlidir; güvenilir kişileri beklemezsin.
           </li>
-          <li>Kasa açıldığında güvenilir kişilerin ad ve iletişim bilgileri e-postayla gelir ve portalda görünür.</li>
-          <li>“Kasalarım” sayfasında “Talep oluştur”a bas, bir talep parolası belirleyip erişim talebi oluştur. Bu parolayı unutma.</li>
-          <li>Yeterli sayıda güvenilir kişi parçasını girdiğinde talebin “ERİŞİME HAZIR” olur ve e-posta alırsın.</li>
-          <li>Talebi açıp talep parolanı gir. İçerik yalnız tarayıcında çözülür.</li>
+          <li>Belge reddedilirse nedeni e-postayla gelir ve yeniden başvurabilirsin.</li>
+          <li>
+            <strong>Belge sunulmazsa:</strong> Kasa sahibi {LIVENESS_DAYS} gün hiç giriş yapmazsa sana ve güvenilir kişilere e-posta gelir. “Talep oluştur”a bas ve bir talep parolası
+            belirle. Bu parolayı unutma.
+          </li>
+          <li>Yeterli sayıda güvenilir kişi parçasını girdiğinde e-posta alırsın; talebi açıp talep parolanı gir.</li>
+          <li>İçerik her iki yolda da yalnız tarayıcında çözülür.</li>
         </ol>
       </section>
       <section className="card">
         <h2>Güvenilir kişiler için</h2>
         <ol>
           <li>Kasa sahibinin sana verdiği parça kartını güvenli bir yerde sakla.</li>
-          <li>Kasa açıldığında e-posta alırsın. Adın, e-posta adresin ve varsa telefonun kasanın yetkili mirasçılarına iletilir.</li>
+          <li>
+            Kasa sahibi {LIVENESS_DAYS} gün giriş yapmazsa e-posta alırsın. Adın, e-posta adresin ve varsa telefonun kasanın yetkili mirasçılarına iletilir. Ölüm belgesi onaylanırsa
+            genelde senden bir işlem istenmez.
+          </li>
           <li>Portala e-posta kodunla gir. Kod, bir mirasçı erişim talebi oluşturduktan sonra girilebilir; talep oluşunca da e-posta alırsın.</li>
           <li>
             “Açık Talepler” sayfasında kartındaki parça kodunu bir kez gir veya kart dosyasını yükle. Kod, o kasadaki her açık talep için tarayıcında ayrı
             ayrı şifrelenip gönderilir. Kasa içeriğini göremezsin.
           </li>
         </ol>
-        <p className="small muted">Kasa sahibi hayattaysa yaşam kanıtı vererek süreci, belge başvurusunu ve tüm talepleri durdurabilir.</p>
+        <p className="small muted">Kasa sahibi hayattaysa giriş yaptığı anda süreç, belge başvurusu ve tüm talepler iptal olur.</p>
       </section>
     </>
   );

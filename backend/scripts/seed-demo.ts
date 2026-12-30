@@ -12,8 +12,8 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { clock, createMemoryMailer } from '@dm/background';
-import { commitShare, deriveForAccount, encodeShareCard, encryptAsset, generateVaultKey, sealText, splitKey, wrapKey, type AssetPlain } from '@dm/crypto';
-import { CONSENT_VERSION, vaultShortId, type HeirDto, type VaultDetail, type VaultSummary } from '@dm/shared';
+import { commitShare, deriveForAccount, encodeShareCard, encryptAsset, generateVaultKey, sealForRelease, sealText, splitKey, wrapKey, type AssetPlain } from '@dm/crypto';
+import { PRIVACY_NOTICE_VERSION, vaultShortId, type HeirDto, type VaultDetail, type VaultSummary } from '@dm/shared';
 import { buildDeps, createApp } from '../src/app.js';
 import { hashVerifier } from '../src/auth/hash.js';
 import { loadConfig } from '../src/config.js';
@@ -117,12 +117,13 @@ async function main() {
       const password = newPassword();
       cookie = '';
       const { authVerifier, kek } = await deriveForAccount(o.email, password);
-      await call('POST', '/auth/register', { email: o.email, authVerifier, fullName: o.name, birthDate: o.birthDate, consent: true, consentVersion: CONSENT_VERSION });
+      await call('POST', '/auth/register', { email: o.email, authVerifier, fullName: o.name, birthDate: o.birthDate, noticeRead: true, noticeVersion: PRIVACY_NOTICE_VERSION });
       await db.query(`UPDATE users SET state = 'ETKIN' WHERE email = $1`, [o.email]); // doğrulama bağlantısı yerine
       await call('POST', '/auth/login', { email: o.email, authVerifier });
 
+      const { publicKey } = await call<{ publicKey: string }>('GET', '/release-key');
       const key = await generateVaultKey();
-      const v = await call<VaultSummary>('POST', '/vaults', { nameEnc: await sealText(o.vault, key), wrappedKey: await wrapKey(key, kek) });
+      const v = await call<VaultSummary>('POST', '/vaults', { nameEnc: await sealText(o.vault, key), wrappedKey: await wrapKey(key, kek), releaseKey: await sealForRelease(key, publicKey) });
       for (const a of o.assets) await call('POST', `/vaults/${v.id}/assets`, await encryptAsset(a, key));
       for (const h of o.heirs) {
         // Ad ve yakınlık arayüzdeki biçimle şifrelenir (frontend/src/format.ts, encodeHeirLabel)

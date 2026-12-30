@@ -54,7 +54,7 @@ export function ClaimStatusPage() {
       <LegalNotice />
       {cancelled && (
         <Notice kind="warning" title="Talep iptal edildi">
-          Kasa sahibi yaşam kanıtı vermiş olabilir. Kasa yeniden talebe açılırsa e-posta ile bilgilendirilirsin.
+          Kasa sahibi sisteme giriş yapmış olabilir. Kasa yeniden açılırsa e-posta ile bilgilendirilirsin.
         </Notice>
       )}
 

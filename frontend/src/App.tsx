@@ -7,8 +7,9 @@ import { DEMO } from './api';
 import { useSession } from './session';
 import { Loading, Notice } from './ui';
 import { AppShell, AuthLayout } from './layout';
-import { ConsentPage, LoginPage, RegisterPage, VerifyEmailPage } from './pages/public';
-import { ConsentRenew, UnlockPage } from './pages/owner/Unlock';
+import { LoginPage, RegisterPage, VerifyEmailPage } from './pages/public';
+import { NoticeGate, NoticePage } from './pages/PrivacyNotice';
+import { UnlockPage } from './pages/owner/Unlock';
 import { VaultsPage } from './pages/owner/Vaults';
 import { VaultDetailPage } from './pages/owner/VaultDetail';
 import { AddAssetPage } from './pages/owner/AddAsset';
@@ -20,6 +21,7 @@ import { PortalLoginPage } from './pages/portal/PortalLogin';
 import { HeirVaultsPage, HeirClaimsPage, HelpPage } from './pages/portal/Heir';
 import { ClaimStatusPage } from './pages/portal/ClaimStatus';
 import { ClaimViewPage } from './pages/portal/ClaimView';
+import { VaultOpenPage } from './pages/portal/VaultOpen';
 import { TrusteeClaimsPage } from './pages/portal/Trustee';
 import { AuditPage } from './pages/admin/Audit';
 import { CertificateDecisionPage, CertificatesPage } from './pages/admin/Certificates';
@@ -27,17 +29,12 @@ import { CertificateDecisionPage, CertificatesPage } from './pages/admin/Certifi
 // Demo paneli yalnız `npm run dev:demo` ile yüklenir; üretim derlemesinde bu dal hiç yer almaz
 const DemoBar = DEMO ? lazy(() => import('./demo/DemoBar')) : null;
 
-/** Sahip sayfaları: oturum, güncel aydınlatma onayı ve bellekte KEK gerekir */
+/** Sahip sayfaları: oturum, okunmuş güncel aydınlatma metni ve bellekte KEK gerekir */
 function OwnerOnly({ children }: { children: ReactNode }) {
   const { me, kek } = useSession();
   if (!me) return <Navigate to="/giris" replace />;
   if (me.role !== Role.SAHIP) return <Navigate to="/" replace />;
-  if (me.consentRequired)
-    return (
-      <AuthLayout>
-        <ConsentRenew />
-      </AuthLayout>
-    );
+  if (me.noticeRequired) return <NoticeGate />;
   if (!kek)
     return (
       <AuthLayout>
@@ -51,6 +48,7 @@ function RoleOnly({ role, children, login }: { role: Role; children: ReactNode; 
   const { me } = useSession();
   if (!me) return <Navigate to={login} replace />;
   if (me.role !== role) return <Navigate to="/" replace />;
+  if (me.noticeRequired) return <NoticeGate />;
   return <AppShell>{children}</AppShell>;
 }
 
@@ -65,7 +63,7 @@ function Home() {
 /** Yardım sayfası oturumsuz da açılır (e-postadaki bağlantı) */
 function HelpRoute() {
   const { me } = useSession();
-  return me ? (
+  return me && !me.noticeRequired ? (
     <AppShell>
       <HelpPage />
     </AppShell>
@@ -131,7 +129,7 @@ export function App() {
           <Route path="/giris" element={auth(<LoginPage />)} />
           <Route path="/kayit" element={auth(<RegisterPage />)} />
           <Route path="/dogrula" element={auth(<VerifyEmailPage />)} />
-          <Route path="/aydinlatma" element={auth(<ConsentPage />)} />
+          <Route path="/aydinlatma" element={<NoticePage />} />
           <Route path="/kasalar" element={owner(<VaultsPage />)} />
           <Route path="/kasalar/:id" element={owner(<VaultDetailPage />)} />
           <Route path="/kasalar/:id/varlik-ekle" element={owner(<AddAssetPage />)} />
@@ -141,6 +139,7 @@ export function App() {
           <Route path="/guvenlik" element={owner(<SecurityPage />)} />
           <Route path="/portal" element={auth(<PortalLoginPage />)} />
           <Route path="/portal/kasalar" element={portal(<HeirVaultsPage />)} />
+          <Route path="/portal/kasa/:id" element={portal(<VaultOpenPage />)} />
           <Route path="/portal/talepler" element={portal(<HeirClaimsPage />)} />
           <Route path="/portal/talep/:id" element={portal(<ClaimStatusPage />)} />
           <Route path="/portal/talep/:id/icerik" element={portal(<ClaimViewPage />)} />

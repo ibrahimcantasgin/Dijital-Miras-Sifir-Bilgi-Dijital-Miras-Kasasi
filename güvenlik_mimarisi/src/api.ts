@@ -18,8 +18,11 @@ export interface RegisterRequest {
   fullName: string;
   /** YYYY-AA-GG */
   birthDate: string;
-  consentVersion: number;
-  consent: true;
+  /** İsteğe bağlı: ölüm belgesi incelenirken yöneticinin ulaşabilmesi için */
+  phone?: string | null;
+  /** “Okudum, anladım” işaretlenen aydınlatma metni sürümü. Açık rıza değildir. */
+  noticeVersion: number;
+  noticeRead: true;
 }
 export interface LoginRequest {
   email: string;
@@ -39,22 +42,24 @@ export interface MeResponse {
   role: Role;
   email: string;
   userId: string | null;
-  /** Dİ-6.1.6: yeni aydınlatma metni sürümü onay bekliyor */
-  consentRequired: boolean;
-  /** Eski sahip hesabında ad soyad veya doğum tarihi yok; aydınlatma onayında istenir */
+  /** Güncel aydınlatma metni henüz okunmadı; okunana kadar diğer uçlar 403 döner */
+  noticeRequired: boolean;
+  /** Eski sahip hesabında ad soyad veya doğum tarihi yok; aydınlatma ekranında istenir */
   profileRequired: boolean;
+  /** Yalnız sahip: kayıtlı telefon */
+  phone: string | null;
   isHeir: boolean;
   isTrustee: boolean;
 }
-export interface ConsentResponse {
+export interface ReadNoticeRequest {
   version: number;
-  text: string;
-}
-export interface RenewConsentRequest {
-  version: number;
+  read: true;
   /** profileRequired ise zorunlu */
   fullName?: string;
   birthDate?: string;
+}
+export interface PhoneRequest {
+  phone: string | null;
 }
 export interface OkResponse {
   ok: true;
@@ -66,6 +71,16 @@ export interface CreateVaultRequest {
   nameEnc: B64;
   /** Kasa anahtarı, ana paroladan türetilen KEK ile sarmalanmış (FR-4.2.1) */
   wrappedKey: B64;
+  /** Kasa anahtarı, sistemin açılış anahtarıyla şifreli: ölüm belgesi onaylanınca mirasçıya doğrudan açılır */
+  releaseKey: B64;
+}
+export interface ReleaseKeyResponse {
+  /** RSA-OAEP 3072 açık anahtar, SPKI */
+  publicKey: B64;
+}
+export interface VaultReleaseKeyRequest {
+  keyVersion: number;
+  releaseKey: B64;
 }
 export interface VaultSummary {
   id: string;
@@ -79,6 +94,8 @@ export interface VaultSummary {
   assetCount: number;
   activeHeirCount: number;
   deliveredShareCount: number;
+  /** Belge yolu için kasa anahtarı kopyası var; yoksa sahibin tarayıcısı girişte ekler */
+  releaseReady: boolean;
   createdAt: IsoDate;
 }
 export interface HeirDto {
@@ -102,9 +119,7 @@ export interface ProcessDto {
   id: string;
   state: ProcessState;
   trigger: ProcessTrigger;
-  startedAt: IsoDate;
-  endsAt: IsoDate;
-  stagesSent: number[];
+  openedAt: IsoDate;
 }
 export interface VaultDetail extends VaultSummary {
   heirs: HeirDto[];
@@ -160,6 +175,7 @@ export interface RekeyRequest {
   /** Güncel sürüm + 1 olmalıdır (FR-4.4.7) */
   newKeyVersion: number;
   wrappedKey: B64;
+  releaseKey: B64;
   nameEnc: B64;
   k: number;
   assets: { id: string; iv: B64; blob: B64 }[];
@@ -173,22 +189,24 @@ export interface LivenessVaultStatus {
   shortId: string;
   state: VaultState;
   process: ProcessDto | null;
-  /** İncelenen veya kasayı açmış ölüm belgesi başvurusu */
-  certificate: { id: string; state: CertificateState; createdAt: IsoDate } | null;
 }
 export interface LivenessStatus {
-  intervalDays: number;
+  /** Sayacın üst sınırı (365) */
+  totalDays: number;
+  daysLeft: number;
   lastProofAt: IsoDate;
-  /** son yaşam kanıtı + aralık */
   deadline: IsoDate;
+  /** Ölüm belgesi sunulduğu için sayacın durduğu an */
+  pausedAt: IsoDate | null;
+  /** Bu dönemde gönderilen uyarılar (kalan gün) */
+  remindersSent: number[];
+  /** İncelenen veya kasaları açmış ölüm belgesi başvurusu */
+  certificate: { id: string; state: CertificateState; createdAt: IsoDate } | null;
   now: IsoDate;
   vaults: LivenessVaultStatus[];
 }
 export interface LivenessConfirmRequest {
   authVerifier: B64;
-}
-export interface IntervalRequest {
-  intervalDays: number;
 }
 export interface ChangePasswordRequest {
   currentAuthVerifier: B64;
@@ -216,15 +234,35 @@ export interface PortalHeirVault {
   ownerEmail: string;
   vaultState: VaultState;
   grant: GrantState;
+  /** Kasa açıksa hangi yoldan açıldığı. OLUM_BELGESI ise mirasçı doğrudan açar. */
+  openedBy: ProcessTrigger | null;
+  /** Belge onaylanınca doğrudan açılabilir. Yalnız eski sürümde oluşturulup sahibi sonradan girmemiş kasada false. */
+  releaseReady: boolean;
   claim: { id: string; state: ClaimState; count: number; k: number } | null;
-  /** Bu mirasçının son ölüm belgesi başvurusu */
+  /** Bu mirasçının bu kasa sahibi için son ölüm belgesi başvurusu */
   certificate: PortalCertificate | null;
-  /** Yalnız kasa TALEBE AÇIK ve yetki AKTİF iken dolu */
+  /** Bu kasa sahibi için (herhangi bir mirasçıdan) incelenen başvuru var */
+  certificatePending: boolean;
+  /** Anahtar parçayla toplanıyorsa (doğal yol veya doğrudan açılamayan eski kasa) ve yetki AKTİF ise dolu */
   trustees: TrusteeContact[];
+}
+
+/** Ölüm belgesi onaylanınca yetkili mirasçıya verilen paket. İçerik mirasçının tarayıcısında çözülür. */
+export interface HeirPackage {
+  vaultId: string;
+  shortId: string;
+  keyVersion: number;
+  /** Kasa anahtarı, onaltılık. Yalnız onaydan sonra verilir. */
+  vaultKey: string;
+  nameEnc: B64;
+  assets: { id: string; iv: B64; blob: B64 }[];
 }
 
 // ---------- Ölüm belgesi (UC-13, UC-14) ----------
 export interface DeathCertificateRequest {
+  /** Yönetici gerekirse başvurana ulaşır */
+  applicantName: string;
+  applicantPhone: string;
   barcode: string;
   /** YYYY-AA-GG; gelecekte olamaz */
   deathDate: string;
@@ -241,7 +279,12 @@ export interface AdminCertificateItem {
   decidedAt: IsoDate | null;
 }
 export interface AdminCertificateDetail extends AdminCertificateItem {
-  vaultState: VaultState;
+  /** Sahibin bütün kasaları; onayda yetkili mirasçısı olanların hepsi açılır */
+  vaults: { shortId: string; state: VaultState; activeHeirs: number; releaseReady: boolean }[];
+  ownerPhone: string | null;
+  /** Belge içeriğiyle birlikte silinir */
+  applicantName: string | null;
+  applicantPhone: string | null;
   ownerFullName: string | null;
   ownerBirthDate: string | null;
   /** Mirasçı sonradan silindiyse null */

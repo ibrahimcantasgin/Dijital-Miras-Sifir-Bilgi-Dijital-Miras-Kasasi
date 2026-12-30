@@ -7,7 +7,13 @@ import { ATTEMPT_MAX, ATTEMPT_WINDOW_MINUTES, type Queryable } from '@dm/shared'
 export type AttemptKind = 'PAROLA' | 'OTP' | 'OTP_ISTEK';
 const WINDOW_MS = ATTEMPT_WINDOW_MINUTES * 60 * 1000;
 
+/** Yalnız geliştirme: .env içinde DM_DISABLE_RATE_LIMIT=1 iken kilit ve istek sınırı uygulanmaz (üretimde yok sayılır). */
+function rateLimitDisabled(): boolean {
+  return process.env.DM_DISABLE_RATE_LIMIT === '1' && process.env.NODE_ENV !== 'production';
+}
+
 export async function lockedUntil(db: Queryable, kind: AttemptKind, subject: string, now: Date): Promise<Date | null> {
+  if (rateLimitDisabled()) return null;
   const { rows } = await db.query<{ at: Date }>(
     `SELECT at FROM login_attempts WHERE kind = $1 AND subject = $2 AND success = false AND at > $3 AND at <= $4 ORDER BY at`,
     [kind, subject, new Date(now.getTime() - 2 * WINDOW_MS), now],
@@ -28,6 +34,7 @@ export async function recordAttempt(db: Queryable, kind: AttemptKind, subject: s
 
 /** OTP isteği sınırı: adres başına 15 dakikada en fazla 5 kod */
 export async function tooManyRequests(db: Queryable, kind: AttemptKind, subject: string, now: Date): Promise<boolean> {
+  if (rateLimitDisabled()) return false;
   const { rows } = await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM login_attempts WHERE kind = $1 AND subject = $2 AND at > $3`,
     [kind, subject, new Date(now.getTime() - WINDOW_MS)],

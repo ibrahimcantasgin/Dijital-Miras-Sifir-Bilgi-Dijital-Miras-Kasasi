@@ -22,7 +22,7 @@ import { maskEmail } from '../../format';
 import { withPossessive } from '../../tr';
 import { useSession } from '../../session';
 import { Badge, Check, downloadBlob, Field, Loading, Notice, PageHeader, Progress, StateBadge, useConfirm, useTask } from '../../ui';
-import { LOCKED, lockedMessage, openName, useCurrentVault, useVault, VaultSwitcher } from '../../vaults';
+import { LOCKED, lockedMessage, openName, useCurrentVault, useVault, VaultSwitcher, releaseCopy } from '../../vaults';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -123,7 +123,7 @@ export function TrusteesPage() {
   const header = (
     <PageHeader
       title="Güvenilir Kişiler"
-      subtitle="Anahtar parçaları bu kişilere dağıtılır."
+      subtitle="365 gün giriş yapmazsan kasayı bu kişilerin anahtar parçaları açar."
       side={
         <>
           <VaultSwitcher vaults={vaults} currentId={currentId} />
@@ -209,7 +209,10 @@ export function TrusteesPage() {
       step('Varlıklar yeni anahtarla şifreleniyor…', 45);
       const reAssets = await Promise.all(plain.map(async (a) => ({ id: a.id, ...(await encryptAsset(a.p, newKey)) })));
       const heirs = await Promise.all(
-        vault.heirs.map(async (h) => ({ id: h.id, nameEnc: await sealText(await openName(h.nameEnc, vault.key, ''), newKey) })),
+        vault.heirs.map(async (h) => ({
+          id: h.id,
+          nameEnc: await sealText(await openName(h.nameEnc, vault.key, ''), newKey),
+        })),
       );
       step('Yeni parçalar oluşturuluyor…', 65);
       const shares = await splitKey(newKey, k, n);
@@ -218,6 +221,7 @@ export function TrusteesPage() {
       await put<VaultDetail>(`/vaults/${vault.id}/rekey`, {
         newKeyVersion: vault.keyVersion + 1,
         wrappedKey: await wrapKey(newKey, kek!),
+        releaseKey: await releaseCopy(newKey),
         nameEnc: await sealText(vault.name, newKey),
         k,
         assets: reAssets,
@@ -236,7 +240,7 @@ export function TrusteesPage() {
       title: hasShares ? 'Parçaları yeniden oluştur' : 'Parçaları oluştur',
       body: hasShares ? (
         <>
-          <p>Yeni bir kasa anahtarı üretilecek ve tüm varlıklar yeniden şifrelenecek. Eski kartların tümü GEÇERSİZ olur.</p>
+          <p>Yeni bir kasa anahtarı üretilecek ve tüm varlıklar yeniden şifrelenecek. Güvenilir kişilerdeki eski kartların tümü GEÇERSİZ olur.</p>
           <p>Yeni kartları indirip kişilere teslim edene kadar kasa TASLAK kalır.</p>
         </>
       ) : (
@@ -295,7 +299,7 @@ export function TrusteesPage() {
       <div className="two-col">
         <section className="card" aria-labelledby="kisiler">
           <h2 id="kisiler">Kişiler (N = {n})</h2>
-          <p className="card-sub">Bu bilgiler kasa açıldığında mirasçılarına iletilir: ad soyad, e-posta ve varsa telefon.</p>
+          <p className="card-sub">Süre dolduğunda bu bilgiler mirasçılarına iletilir: ad soyad, e-posta ve varsa telefon. Ölüm belgesi onaylanırsa bu kişilere gerek kalmaz.</p>
           {drafting ? (
             <>
               {people.length === 0 && !adding && <p className="muted">Henüz kişi yok. Sağdaki “+ Kişi Ekle” ile en az {K_MIN} güvenilir kişi ekle.</p>}
@@ -403,7 +407,7 @@ export function TrusteesPage() {
                   ? `✕ ${kErr}`
                   : needPeople
                     ? `Parçaları oluşturmak için en az ${K_MIN} güvenilir kişi ekle.`
-                    : `${n} kişiden en az ${withPossessive(k)} olmadan kasa açılamaz.`}
+                    : `${n} kişiden en az ${withPossessive(k)} olmadan süre dolunca kasa açılamaz.`}
               </p>
               {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
               {badName && (
@@ -432,7 +436,7 @@ export function TrusteesPage() {
                 <span>/ {vault.n}</span>
               </div>
               <p className="muted small">
-                {vault.n} kişiden en az {withPossessive(vault.k ?? 0)} olmadan kasa açılamaz. Anahtar sürümü {vault.keyVersion}.
+                {vault.n} kişiden en az {withPossessive(vault.k ?? 0)} olmadan süre dolunca kasa açılamaz. Anahtar sürümü {vault.keyVersion}.
               </p>
               {task.busy && <Progress text={task.busy.text} value={task.busy.value} />}
               {!locked && (

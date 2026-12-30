@@ -17,7 +17,7 @@ export interface Queryable {
 export type StateEntity = 'vault' | 'process' | 'grant' | 'share' | 'claim' | 'certificate';
 
 export interface TransitionOptions {
-  /** HAZIR → TALEBE_ACIK yalnız ölüm belgesi onayından geçerlidir */
+  /** Kasa yalnız bir açılış yolu belirtilerek açılır; TASLAK kasayı yalnız ölüm belgesi onayı açabilir */
   via?: ProcessTrigger;
 }
 

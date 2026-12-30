@@ -6,15 +6,15 @@
 export const VaultState = {
   TASLAK: 'TASLAK',
   HAZIR: 'HAZIR',
-  ONAY_SURECINDE: 'ONAY_SURECINDE',
   TALEBE_ACIK: 'TALEBE_ACIK',
 } as const;
 export type VaultState = (typeof VaultState)[keyof typeof VaultState];
 
+/** Açılış kaydı: kasa açıldığında oluşur */
 export const ProcessState = {
-  SURUYOR: 'SURUYOR',
+  /** 365 günlük sayaç doldu; anahtar güvenilir kişilerin parçalarıyla toplanır */
   SURE_DOLDU: 'SURE_DOLDU',
-  /** Ölüm belgesi onaylandı; kasa 30 gün beklenmeden açıldı */
+  /** Ölüm belgesi onaylandı; mirasçı doğrudan açar, güvenilir kişiler devre dışıdır */
   BELGEYLE_ACILDI: 'BELGEYLE_ACILDI',
   SAHIP_IPTAL: 'SAHIP_IPTAL',
 } as const;
@@ -73,22 +73,18 @@ export const Role = {
 } as const;
 export type Role = (typeof Role)[keyof typeof Role];
 
-/** "Açık süreç": SÜRÜYOR, SÜRE DOLDU veya BELGEYLE AÇILDI (liveness_one_open_uq indeksiyle aynı küme) */
-export const OPEN_PROCESS_STATES: ProcessState[] = [ProcessState.SURUYOR, ProcessState.SURE_DOLDU, ProcessState.BELGEYLE_ACILDI];
-/** Kasanın TALEBE AÇIK olduğu süreç durumları: talep yalnız bu süreçlere bağlanır */
-export const CLAIMABLE_PROCESS_STATES: ProcessState[] = [ProcessState.SURE_DOLDU, ProcessState.BELGEYLE_ACILDI];
+/** "Açık süreç": SÜRE DOLDU veya BELGEYLE AÇILDI (liveness_one_open_uq indeksiyle aynı küme) */
+export const OPEN_PROCESS_STATES: ProcessState[] = [ProcessState.SURE_DOLDU, ProcessState.BELGEYLE_ACILDI];
 /** "Açık talep": PARÇA BEKLİYOR veya ERİŞİME HAZIR */
 export const OPEN_CLAIM_STATES: ClaimState[] = [ClaimState.PARCA_BEKLIYOR, ClaimState.ERISIME_HAZIR];
 /** BR-09: kilitli kasa durumları */
-export const LOCKED_VAULT_STATES: VaultState[] = [VaultState.ONAY_SURECINDE, VaultState.TALEBE_ACIK];
+export const LOCKED_VAULT_STATES: VaultState[] = [VaultState.TALEBE_ACIK];
 
 /** Ekranda gösterilecek Türkçe durum adları */
 export const STATE_LABELS: Record<string, string> = {
   TASLAK: 'TASLAK',
   HAZIR: 'HAZIR',
-  ONAY_SURECINDE: 'ONAY SÜRECİNDE',
   TALEBE_ACIK: 'TALEBE AÇIK',
-  SURUYOR: 'SÜRÜYOR',
   SURE_DOLDU: 'SÜRE DOLDU',
   BELGEYLE_ACILDI: 'BELGEYLE AÇILDI',
   SAHIP_IPTAL: 'SAHİP TARAFINDAN İPTAL',

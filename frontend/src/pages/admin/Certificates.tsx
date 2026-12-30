@@ -1,15 +1,24 @@
 /**
  * Yönetici: ölüm belgesi başvuruları ve karar sayfası (UC-14). Barkod e-Devlet'in belge doğrulama sayfasında yönetici
- * tarafından elle denetlenir; uygulama e-Devlet'e istek göndermez, yalnız dış bağlantı verir.
+ * tarafından elle denetlenir; uygulama e-Devlet'e istek göndermez, yalnız dış bağlantı verir. Yönetici gerekirse sahibe
+ * veya başvurana kayıtlı iletişim bilgisinden ulaşır. Başvuru sürerken sahibin sayacı durur.
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { formatDateTr, vaultShortId, type AdminCertificateDetail, type AdminCertificateItem } from '@dm/shared';
+import { DAY_MS, fileExtension, formatDateTr, STATE_LABELS, vaultShortId, type AdminCertificateDetail, type AdminCertificateItem } from '@dm/shared';
 import { errorText, get, getBlob, post } from '../../api';
 import { formatDateOnly } from '../../format';
 import { Check, downloadBlob, Loading, Notice, PageHeader, StateBadge, TextArea, useConfirm, useTask } from '../../ui';
 
 const EDEVLET_URL = 'https://www.turkiye.gov.tr/belge-dogrulama';
+
+/** Kaç gündür bekliyor: inceleme sürdükçe sahibin sayacı durduğu için geciken başvuru iki açılış yolunu da kapatır */
+function waitText(createdAt: string): string {
+  const d = Math.floor((Date.now() - new Date(createdAt).getTime()) / DAY_MS);
+  return d < 1 ? 'bugün geldi' : `${d} gündür bekliyor`;
+}
+
+const Tel = ({ phone }: { phone: string }) => <a href={`tel:${phone.replace(/[^+\d]/g, '')}`}>{phone}</a>;
 
 export function CertificatesPage() {
   const [items, setItems] = useState<AdminCertificateItem[] | null>(null);
@@ -31,7 +40,8 @@ export function CertificatesPage() {
                 <div className="main">
                   <div className="title">{i.ownerEmail}</div>
                   <div className="sub">
-                    Kasa {i.vaultShortId} · Başvuru {formatDateTr(i.createdAt)}
+                    Başvuru {formatDateTr(i.createdAt)}
+                    {i.state === 'INCELEMEDE' && ` · ${waitText(i.createdAt)}`}
                   </div>
                 </div>
                 <div className="side">
@@ -74,12 +84,15 @@ export function CertificateDecisionPage() {
   if (err) return <Notice kind="error">{err}</Notice>;
   if (!d) return <Loading />;
 
-  const openable = d.vaultState === 'HAZIR' || d.vaultState === 'ONAY_SURECINDE';
+  const opening = d.vaults.filter((v) => v.activeHeirs > 0);
+  const missing = opening.filter((v) => !v.releaseReady).length;
   const identityMissing = !d.ownerFullName || !d.ownerBirthDate;
 
   const download = () =>
     task.run(async () => {
-      downloadBlob(`olum-belgesi-${vaultShortId(d.id)}.pdf`, await getBlob(`/admin/death-certificates/${d.id}/document`), 'application/pdf');
+      const doc = await getBlob(`/admin/death-certificates/${d.id}/document`);
+      const ext = fileExtension(new Uint8Array(await doc.arrayBuffer()));
+      downloadBlob(`olum-belgesi-${vaultShortId(d.id)}.${ext}`, doc, ext === 'pdf' ? 'application/pdf' : 'application/octet-stream');
     });
   const decide = (body: object, ok: string) =>
     void task.run(async () => {
@@ -96,12 +109,13 @@ export function CertificateDecisionPage() {
       title: 'Başvuruyu onayla',
       body: (
         <p>
-          <strong>{d.ownerEmail}</strong> hesabının {d.vaultShortId} kasası hemen mirasçı talebine açılacak; 30 gün beklenmez. Mirasçılara ve güvenilir kişilere bildirim gider.
+          <strong>{d.ownerEmail}</strong> hesabının {opening.length} kasası hemen yetkili mirasçılarına açılacak ve güvenilir kişiler devre dışı kalacak. Mirasçılar kasaya
+          girdikten sonra bu karar geri alınamaz.
         </p>
       ),
-      confirmText: 'Onayla ve kasayı aç',
+      confirmText: 'Onayla ve kasaları aç',
       danger: true,
-      action: () => decide({ decision: 'ONAYLA', barcodeVerified, identityMatched }, 'Başvuru onaylandı; kasa talebe açıldı.'),
+      action: () => decide({ decision: 'ONAYLA', barcodeVerified, identityMatched }, 'Başvuru onaylandı; kasalar mirasçılara açıldı.'),
     });
   const reject = (e: FormEvent) => {
     e.preventDefault();
@@ -109,7 +123,7 @@ export function CertificateDecisionPage() {
     if (!reason.trim()) return;
     ask({
       title: 'Başvuruyu reddet',
-      body: <p>Yazdığın neden mirasçıya e-postayla iletilecek. Kasanın durumu değişmez; mirasçı yeniden başvurabilir.</p>,
+      body: <p>Yazdığın neden mirasçıya e-postayla iletilecek. Kasalar kapalı kalır, sahibin sayacı kaldığı günden devam eder ve mirasçı yeniden başvurabilir.</p>,
       confirmText: 'Reddet',
       danger: true,
       action: () => decide({ decision: 'REDDET', reason: reason.trim() }, 'Başvuru reddedildi; neden mirasçıya iletildi.'),
@@ -125,7 +139,7 @@ export function CertificateDecisionPage() {
           </Link>
         }
         title="Ölüm Belgesi Başvurusu"
-        subtitle={`Kasa ${d.vaultShortId} · ${formatDateTr(d.createdAt)}`}
+        subtitle={`${d.ownerEmail} · ${formatDateTr(d.createdAt)}`}
         side={<StateBadge state={d.state} />}
       />
       <Notice kind="error">{task.error}</Notice>
@@ -139,10 +153,6 @@ export function CertificateDecisionPage() {
             <dd>{d.ownerFullName ?? 'Kayıtlı değil'}</dd>
             <dt>Hesaptaki doğum tarihi</dt>
             <dd>{d.ownerBirthDate ? formatDateOnly(d.ownerBirthDate) : 'Kayıtlı değil'}</dd>
-            <dt>Hesap e-postası</dt>
-            <dd>{d.ownerEmail}</dd>
-            <dt>Başvuran mirasçı</dt>
-            <dd>{d.heirEmail ?? 'Silinmiş kayıt'}</dd>
             <dt>Ölüm tarihi</dt>
             <dd>{formatDateOnly(d.deathDate)}</dd>
             <dt>Barkod numarası</dt>
@@ -163,6 +173,53 @@ export function CertificateDecisionPage() {
             )}
           </dl>
         </div>
+        <h3>İletişim</h3>
+        <p className="small muted" style={{ margin: '0 0 0.6rem' }}>
+          Şüphen varsa önce kasa sahibine, sonra başvurana ulaş. Sahip hayattaysa giriş yapması yeterlidir; başvuru kendiliğinden iptal olur.
+        </p>
+        <div className="asset" style={{ borderTop: 'none', margin: 0, padding: 0 }}>
+          <dl>
+            <dt>Kasa sahibi</dt>
+            <dd>
+              <a href={`mailto:${d.ownerEmail}`}>{d.ownerEmail}</a>
+              {d.ownerPhone ? (
+                <>
+                  {' · '}
+                  <Tel phone={d.ownerPhone} />
+                </>
+              ) : (
+                ' · telefon kayıtlı değil'
+              )}
+            </dd>
+            <dt>Başvuran mirasçı</dt>
+            <dd>
+              {d.applicantName && `${d.applicantName} · `}
+              {d.heirEmail ? <a href={`mailto:${d.heirEmail}`}>{d.heirEmail}</a> : 'Silinmiş kayıt'}
+              {d.applicantPhone && (
+                <>
+                  {' · '}
+                  <Tel phone={d.applicantPhone} />
+                </>
+              )}
+            </dd>
+          </dl>
+        </div>
+        <h3>Kasalar</h3>
+        <ul className="list">
+          {d.vaults.map((v) => (
+            <li className="list-row" key={v.shortId}>
+              <div className="main">
+                <div className="title">Kasa {v.shortId}</div>
+                <div className="sub">
+                  {v.activeHeirs === 0 ? 'Yetkili mirasçısı yok; onayda açılmaz' : `${v.activeHeirs} yetkili mirasçı${v.releaseReady ? '' : ' · doğrudan açılamaz'}`}
+                </div>
+              </div>
+              <div className="side">
+                <StateBadge state={v.state} label={STATE_LABELS[v.state]} />
+              </div>
+            </li>
+          ))}
+        </ul>
         <div className="actions" style={{ marginTop: '1.6rem' }}>
           <button type="button" className="secondary" onClick={() => void download()} disabled={!d.documentAvailable || !!task.busy}>
             Belgeyi indir
@@ -185,14 +242,14 @@ export function CertificateDecisionPage() {
                 Hesapta ad soyad veya doğum tarihi kayıtlı değil; kimlik karşılaştırması eksik kalır.
               </Notice>
             )}
-            {!openable && (
-              <Notice kind="warning" compact>
-                Kasa şu anda bu işlem için uygun durumda değil; onaylanamaz.
+            {missing > 0 && (
+              <Notice kind="info" compact>
+                {missing} kasa eski sürümde oluşturulmuş ve sahibi sonradan giriş yapmamış. Bu kasalar yalnız güvenilir kişilerin parçalarıyla açılabilir.
               </Notice>
             )}
             <Check label="Barkodu e-Devlet belge doğrulama sayfasında doğruladım" checked={barcodeVerified} onChange={setBarcodeVerified} />
             <Check label="Belgedeki kimlik, hesaptaki ad soyad ve doğum tarihiyle eşleşiyor" checked={identityMatched} onChange={setIdentityMatched} />
-            <button type="button" className="block" onClick={approve} disabled={!barcodeVerified || !identityMatched || !openable || !!task.busy}>
+            <button type="button" className="block" onClick={approve} disabled={!barcodeVerified || !identityMatched || !!task.busy}>
               Onayla
             </button>
           </section>

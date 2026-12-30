@@ -17,6 +17,8 @@ import {
   encryptShareForClaim,
   generateClaimKeyPair,
   generateVaultKey,
+  importReleasedKey,
+  sealForRelease,
   sealText,
   setKdfParams,
   splitKey,
@@ -25,7 +27,7 @@ import {
   wrapPrivateKey,
   type Share,
 } from '@dm/crypto';
-import { CONSENT_VERSION, type ClaimDto, type ClaimPackage, type PortalOverview, type VaultDetail } from '@dm/shared';
+import { PRIVACY_NOTICE_VERSION, type HeirPackage, type ClaimDto, type ClaimPackage, type PortalOverview, type VaultDetail } from '@dm/shared';
 import { buildDeps, createApp } from '../src/app.js';
 import { hashVerifier } from '../src/auth/hash.js';
 import { loadConfig } from '../src/config.js';
@@ -85,7 +87,9 @@ export async function createHarness() {
   const clock = createClock();
   clock.set(new Date('2026-06-01T09:00:00Z'));
   const mailer = createMemoryMailer();
-  const deps = buildDeps({ config: loadConfig(), pool: asPoolLike(appPool), schedulerPool: asPoolLike(schedPool), clock, mailer });
+  // Testlerin varsayılanı kalıcı kuraldır (yalnız PDF); geçici ayar kendi testinde açılır
+  const config = { ...loadConfig(), acceptAnyCertFile: false };
+  const deps = buildDeps({ config, pool: asPoolLike(appPool), schedulerPool: asPoolLike(schedPool), clock, mailer });
   const server = createApp(deps).listen(0);
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
@@ -130,7 +134,7 @@ export async function createHarness() {
   const owner = async (email: string, fullName = 'Mehmet Yılmaz', birthDate = '1950-03-04') => {
     const c = client(email);
     const { authVerifier, kek } = await deriveForAccount(email, PASSWORD);
-    const r = await c.post('/auth/register', { email, authVerifier, fullName, birthDate, consent: true, consentVersion: CONSENT_VERSION });
+    const r = await c.post('/auth/register', { email, authVerifier, fullName, birthDate, noticeRead: true, noticeVersion: PRIVACY_NOTICE_VERSION });
     if (r.status !== 201) throw new Error(`kayıt ${r.status} ${JSON.stringify(r.body)}`);
     await sendMail();
     const token = /token=([^\s]+)/.exec(mailsTo(email)[0].text)![1];
@@ -147,13 +151,14 @@ export async function createHarness() {
     return login(email);
   };
 
-  const portal = async (email: string): Promise<Client> => {
+  const portal = async (email: string, readNotice = true): Promise<Client> => {
     const c = client(email);
     await c.post('/auth/otp/request', { email });
     await sendMail();
     const code = /kodunuz: (\d{6})/.exec(mailsTo(email, /giriş kodunuz/).at(-1)!.text)![1];
     const r = await c.post('/auth/otp/verify', { email, code });
     if (r.status !== 200) throw new Error(`portal ${r.status}`);
+    if (readNotice && r.body.noticeRequired) await c.post('/account/privacy-notice', { version: PRIVACY_NOTICE_VERSION, read: true });
     return c;
   };
 
@@ -172,13 +177,19 @@ export async function createHarness() {
   /** Uçtan uca hazır kasa: varlık, yetkili mirasçılar, dağıtılmış parçalar */
   const vault = async (
     o: Awaited<ReturnType<typeof owner>>,
-    opts: { heirs: string[]; trustees: string[]; k?: number; deliver?: boolean },
+    opts: { heirs: string[]; trustees: string[]; k?: number; deliver?: boolean; legacy?: boolean },
   ): Promise<TestVault> => {
     const { client: c, kek } = o;
     const k = opts.k ?? 2;
     const key = await generateVaultKey();
-    const v = await c.post<{ id: string }>('/vaults', { nameEnc: await sealText('Kasa', key), wrappedKey: await wrapKey(key, kek) });
+    const v = await c.post<{ id: string }>('/vaults', {
+      nameEnc: await sealText('Kasa', key),
+      wrappedKey: await wrapKey(key, kek),
+      releaseKey: await sealForRelease(key, await deps.releaseKeys.publicKey()),
+    });
     const id = v.body.id;
+    // Belge yolu eklenmeden önce oluşturulmuş kasa
+    if (opts.legacy) await db.query(`UPDATE vaults SET release_key = NULL WHERE id = $1`, [id]);
     const asset = await encryptAsset({ type: 'NOT', title: 'Not', fields: { Metin: MARKER } }, key);
     await (c.post as any)(`/vaults/${id}/assets`, asset, { 'Idempotency-Key': `anahtar-${id}` });
     const heirIds: Record<string, string> = {};
@@ -187,6 +198,7 @@ export async function createHarness() {
       heirIds[email] = h.body.id;
       await c.put(`/vaults/${id}/heirs/${h.body.id}/grant`);
     }
+    if (!opts.trustees.length) return { id, key, shares: [], k, trustees: [], heirIds };
     const shares = await splitKey(key, k, opts.trustees.length);
     const d = await c.post(`/vaults/${id}/shares`, { keyVersion: 1, k, trustees: await trusteeInputs(key, shares, opts.trustees) });
     if (d.status !== 201) throw new Error(`parça ${d.status} ${JSON.stringify(d.body)}`);
@@ -198,6 +210,8 @@ export async function createHarness() {
   const state = async (id: string) => (await db.query<{ state: string }>('SELECT state FROM vaults WHERE id = $1', [id])).rows[0].state;
 
   const certificate = (over: Record<string, unknown> = {}) => ({
+    applicantName: 'Ayşe Yılmaz',
+    applicantPhone: '+90 555 111 22 33',
     barcode: 'ORNEK-000001',
     deathDate: '2026-05-20',
     document: PDF.toString('base64'),
@@ -206,7 +220,7 @@ export async function createHarness() {
   });
   const submitCertificate = (heir: Client, vaultId: string, over = {}) => heir.post(`/portal/vaults/${vaultId}/death-certificate`, certificate(over));
   const pendingId = async (vaultId: string) =>
-    (await db.query<{ id: string }>(`SELECT id FROM death_certificates WHERE vault_id = $1 AND state = 'INCELEMEDE'`, [vaultId])).rows[0].id;
+    (await db.query<{ id: string }>(`SELECT id FROM death_certificates WHERE owner_id = (SELECT owner_id FROM vaults WHERE id = $1) AND state = 'INCELEMEDE'`, [vaultId])).rows[0].id;
   const approve = async (adm: Client, vaultId: string) =>
     adm.post(`/admin/death-certificates/${await pendingId(vaultId)}/decision`, { decision: 'ONAYLA', barcodeVerified: true, identityMatched: true });
 
@@ -242,6 +256,13 @@ export async function createHarness() {
     return (await decryptAsset(body.assets[0], key)).fields.Metin;
   };
 
+  const readDirect = async (heir: Client, vaultId: string): Promise<string[]> => {
+    const { body, status } = await heir.get<HeirPackage>(`/portal/vaults/${vaultId}/heir-package`);
+    if (status !== 200) throw new Error(`paket ${status} ${(body as any).kod}`);
+    const key = await importReleasedKey(body.vaultKey);
+    return Promise.all(body.assets.map(async (a) => (await decryptAsset(a, key)).fields.Metin));
+  };
+
   const confirmAlive = async (o: { email: string }) => {
     const c = await login(o.email);
     const { authVerifier } = await deriveForAccount(o.email, PASSWORD);
@@ -264,7 +285,7 @@ export async function createHarness() {
 
   return {
     db, deps, clock, mailer, base, client, login, owner, admin, portal, vault, trusteeInputs, state, submitCertificate, pendingId, approve, claim,
-    submitCode, readContent, confirmAlive, jobs, sendMail, mailsTo, close,
+    submitCode, readContent, readDirect, certificate, confirmAlive, jobs, sendMail, mailsTo, close,
     detail: async (o: { client: Client }, id: string) => (await o.client.get<VaultDetail>(`/vaults/${id}`)).body,
   };
 }

@@ -11,7 +11,7 @@ import * as OpenApiValidator from 'express-openapi-validator';
 import {
   createEnqueueEmail,
   createLivenessRouter,
-  schedulerOutboxHooks,
+  recordProofOfLife,
   type ControllableClock,
   type Mailer,
   type MemoryMailer,
@@ -19,12 +19,15 @@ import {
   type PoolLike,
   type SchedulerDeps,
 } from '@dm/background';
-import { ErrorCode, MAX_CERT_BYTES, Role } from '@dm/shared';
+import { ErrorCode, MAX_CERT_BYTES, Role, type Queryable } from '@dm/shared';
 import type { Config } from './config.js';
 import type { AppDeps } from './context.js';
 import { createAudit } from './audit.js';
 import { createStateMachine } from './stateMachine.js';
 import { createCancelOpenClaims } from './claims.js';
+import { closeVault } from './readiness.js';
+import { createReleaseKeys } from './releaseKey.js';
+import { requireNotice } from './auth/notice.js';
 import { ApiError, errorHandler, httpError } from './errors.js';
 import { getAuth, loadSession, requireRole } from './auth/session.js';
 import { authRouter, verifyOwnerSecret } from './routes/auth.js';
@@ -56,9 +59,21 @@ export function buildDeps(opts: {
     audit,
     from: config.mailFrom,
     appUrl: config.appUrl,
-    hooks: schedulerOutboxHooks(scheduler),
   };
-  return { config, pool, clock, audit, sm, enqueueEmail, scheduler, outbox };
+  const cancelOpenClaims = createCancelOpenClaims(sm, audit);
+  const proof = { stateMachine: sm, audit, enqueueEmail, cancelOpenClaims, closeVault: (db: Queryable, id: string) => closeVault(db, sm, id) };
+  return {
+    config,
+    pool,
+    clock,
+    audit,
+    sm,
+    enqueueEmail,
+    scheduler,
+    outbox,
+    releaseKeys: createReleaseKeys(pool, config.docEncKey),
+    proofOfLife: (c, owner) => recordProofOfLife(proof, c, owner, clock.now()),
+  };
 }
 
 const securityHeaders =
@@ -90,6 +105,7 @@ export function createApp(deps: AppDeps, opts: { devMailbox?: MemoryMailer } = {
   app.use(securityHeaders(deps.config));
   app.use('/api', cookieParser());
   app.use('/api', loadSession(deps.pool, deps.config, deps.clock));
+  app.use('/api', requireNotice(deps.pool));
   // Ölüm belgesi 5 MB PDF'tir ve Base64 ile ~6,7 MB olur. Büyük gövde yalnız bu uçta ve yalnız portal oturumuyla okunur.
   app.post(
     '/api/portal/vaults/:id/death-certificate',
@@ -117,7 +133,7 @@ export function createApp(deps: AppDeps, opts: { devMailbox?: MemoryMailer } = {
       pool: deps.pool,
       requireOwner: requireRole(deps.pool, deps.audit, Role.SAHIP),
       verifyOwnerSecret: (db, userId, verifier) => verifyOwnerSecret(deps, db, userId, verifier),
-      cancelOpenClaims: createCancelOpenClaims(deps.sm, deps.audit),
+      proofOfLife: deps.proofOfLife,
       httpError: (status, code) => httpError(status, code),
       getAuth: (req) => {
         const a = getAuth(req);
